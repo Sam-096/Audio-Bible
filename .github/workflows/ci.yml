@@ -73,7 +73,7 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - name: Point the app at the backend
-        run: npm run set-api-url -- "${{ inputs.api_base_url || vars.API_BASE_URL || 'http://10.0.2.2:8000' }}"
+        run: npm run set-api-url -- "${{ inputs.api_base_url || vars.API_BASE_URL || 'https://audio-bible-backend.vercel.app' }}"
       - run: npm run build
       - run: npx cap sync android
       - name: Build release APK

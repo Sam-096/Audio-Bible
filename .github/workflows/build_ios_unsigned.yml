@@ -1,7 +1,7 @@
 # Builds an UNSIGNED Runner.ipa (Ionic + Capacitor app) for sideloading. Sideloadly on Windows
 # re-signs it with your Apple ID.
 # Trigger: GitHub -> Actions -> "Build unsigned iOS IPA" -> Run workflow
-#   or:   gh workflow run build_ios_unsigned.yml -f api_base_url=http://192.168.1.20:8000
+#   or:   gh workflow run build_ios_unsigned.yml -f api_base_url=https://audio-bible-backend.vercel.app
 #   or:   push a tag v*  (git tag v0.1.0; git push origin v0.1.0)
 name: Build unsigned iOS IPA
 
@@ -11,7 +11,7 @@ on:
       api_base_url:
         description: "Backend URL baked into the app (must be reachable from the iPhone)"
         required: true
-        default: "http://192.168.1.20:8000"
+        default: "https://audio-bible-backend.vercel.app"
   push:
     tags: ["v*"]
 
@@ -30,7 +30,7 @@ jobs:
       run:
         working-directory: mobile
     env:
-      API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'http://192.168.1.20:8000' }}
+      API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'https://audio-bible-backend.vercel.app' }}
     steps:
       - uses: actions/checkout@v4
 

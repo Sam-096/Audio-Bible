@@ -42,4 +42,5 @@ known-first-party = ["app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # bare `pytest` (CI) must import the app package
 addopts = "-q"

@@ -506,7 +506,7 @@ are expensive, so it only runs on demand or on a `v*` tag. Trigger it and downlo
 
 ```powershell
 gh auth login
-gh workflow run build_ios_unsigned.yml -f api_base_url=http://192.168.1.20:8000
+gh workflow run build_ios_unsigned.yml -f api_base_url=https://audio-bible-backend.vercel.app
 # or: git tag v0.1.0; git push origin v0.1.0   (uses the API_BASE_URL repo variable or the default)
 gh run watch                                   # pick the run; ~10-15 min
 gh run download --pattern "Runner-unsigned-ipa-*" --dir F:\Speak-Lord\dist
