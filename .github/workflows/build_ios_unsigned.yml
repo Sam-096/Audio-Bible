@@ -1,0 +1,74 @@
+# Builds an UNSIGNED Runner.ipa for sideloading (e.g. Sideloadly on Windows signs it with your Apple ID).
+# Trigger: GitHub -> Actions -> "Build unsigned iOS IPA" -> Run workflow
+#   or:   gh workflow run build_ios_unsigned.yml -f api_base_url=https://api.example.org
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Backend URL baked into the app (must be reachable from the iPhone)"
+        required: true
+        default: "http://192.168.1.20:8000"
+      flutter_version:
+        description: "Flutter version (blank = latest stable)"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || 'http://192.168.1.20:8000' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ inputs.flutter_version }}
+          cache: true
+
+      - name: Flutter doctor
+        run: flutter --version && flutter doctor -v
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze and test
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build iOS (release, no codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL="$API_BASE_URL" \
+            --build-number=${{ github.run_number }}
+
+      - name: Package Runner.ipa
+        run: |
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+          cd build/ipa && zip -qry Runner.ipa Payload
+          ls -lh Runner.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Runner-unsigned-ipa-${{ github.run_number }}
+          path: mobile/build/ipa/Runner.ipa
+          if-no-files-found: error
+          retention-days: 14

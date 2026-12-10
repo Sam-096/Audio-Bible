@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Backend URL baked into the APK"
+        required: false
+        default: "http://10.0.2.2:8000"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - run: pytest
+
+  backend-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image
+        run: docker build -t speak-lord-backend:ci backend
+      - name: Smoke-test TTS toolchain inside the image
+        run: |
+          docker run --rm speak-lord-backend:ci python -c "
+          from app.workers.engines.espeak import EspeakEngine
+          r = EspeakEngine().synthesize('యెహోవా నా కాపరి')
+          assert r.audio[:3] == b'ID3' or r.audio[:2] == b'\xff\xfb', r.audio[:4]
+          print('espeak-ng OK', r.duration_ms, 'ms')"
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build release APK
+        run: |
+          flutter build apk --release \
+            --dart-define=API_BASE_URL="${{ inputs.api_base_url || vars.API_BASE_URL || 'http://10.0.2.2:8000' }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: speak-lord-apk-${{ github.run_number }}
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14

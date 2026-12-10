@@ -1,0 +1,126 @@
+# Speak Lord — self-hosted backend stack.
+#   cd infra && copy .env.example .env && docker compose up -d --build
+name: speak-lord
+
+x-backend: &backend
+  build:
+    context: ../backend
+  image: speak-lord-backend:latest
+  restart: unless-stopped
+  environment:
+    ENVIRONMENT: ${ENVIRONMENT:-production}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    REDIS_URL: redis://redis:6379/0
+    S3_ENDPOINT_URL: http://minio:9000
+    S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
+    S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+    S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+    S3_BUCKET: ${S3_BUCKET:-speak-lord-audio}
+    PRESIGNED_URL_TTL_SECONDS: ${PRESIGNED_URL_TTL_SECONDS:-900}
+    TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-te-espeak}
+    TTS_ANNOUNCE_REFERENCE: ${TTS_ANNOUNCE_REFERENCE:-false}
+    TTS_HTTP_URL: ${TTS_HTTP_URL:-}
+    TTS_HTTP_MODEL: ${TTS_HTTP_MODEL:-svara-tts}
+    TTS_HTTP_VOICE: ${TTS_HTTP_VOICE:-te_female}
+    TTS_HTTP_API_KEY: ${TTS_HTTP_API_KEY:-}
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published by default; uncomment for local DB tools.
+    # ports: ["5432:5432"]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # MinIO stopped publishing official Docker images in 2025 (minio/minio is gone from Docker Hub).
+  # Choose images you trust in .env (MINIO_IMAGE / MC_IMAGE) - see infra/README.md.
+  minio:
+    image: ${MINIO_IMAGE:?Set MINIO_IMAGE in infra/.env - see infra/README.md}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"      # phones fetch presigned audio URLs here
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"  # admin console, localhost only
+    # No in-container healthcheck: images differ in bundled tools. minio-init waits for the
+    # S3 API instead, and api/worker wait for minio-init.
+
+  # One-shot: create the bucket via `mc`. New buckets are private; audio is served only through
+  # presigned URLs. No shell is used, so distroless mc images (e.g. Chainguard) work: the alias
+  # comes from MC_HOST_local, and Compose retries until MinIO accepts connections.
+  # (Credentials go into a URL: avoid '@', ':' and '/' in MINIO_ROOT_USER / MINIO_ROOT_PASSWORD.)
+  minio-init:
+    image: ${MC_IMAGE:?Set MC_IMAGE in infra/.env - see infra/README.md}
+    depends_on:
+      minio: { condition: service_started }
+    entrypoint: ["mc"]
+    command: ["mb", "--ignore-existing", "local/${S3_BUCKET:-speak-lord-audio}"]
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER}:${MINIO_ROOT_PASSWORD}@minio:9000
+      MC_CONFIG_DIR: /tmp/.mc
+    restart: on-failure:20
+
+  # One-shot: apply DB migrations, then (idempotently) seed books + sample chapters.
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && python scripts/seed_sample_telugu_bible.py"]
+    restart: "no"
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.workers.tts_worker"]
+    healthcheck: { disable: true }
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

@@ -1,0 +1,53 @@
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+key.properties
+local.properties
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- Local databases, logs, temp ---
+*.db
+*.sqlite
+*.sqlite3
+*.log
+tmp/
+temp/
+*.tmp
+dist/
+
+# --- Flutter / Dart ---
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+**/Pods/
+**/GeneratedPluginRegistrant.*
+mobile/ios/Flutter/Generated.xcconfig
+mobile/ios/Flutter/flutter_export_environment.sh
+mobile/ios/Flutter/ephemeral/
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/app/.cxx/
+mobile/android/app/src/main/java/io/flutter/plugins/
+
+# --- OS / IDE ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
