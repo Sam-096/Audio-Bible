@@ -2,6 +2,6 @@
 
 from app.models.audio import AudioAsset, AudioStatus
 from app.models.base import Base
-from app.models.bible import Book, Chapter, Verse
+from app.models.bible import Book, Chapter, Verse, verse_text_sha256
 
-__all__ = ["AudioAsset", "AudioStatus", "Base", "Book", "Chapter", "Verse"]
+__all__ = ["AudioAsset", "AudioStatus", "Base", "Book", "Chapter", "Verse", "verse_text_sha256"]

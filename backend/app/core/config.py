@@ -1,11 +1,28 @@
 """Application settings, loaded from environment variables (and an optional .env file)."""
 
+import re
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SARVAM_VOICE_ID = "sarvam-te"
+
+# Query parameters some providers add for their own clients (Supabase's integration adds "supa",
+# Prisma-style URLs add "pgbouncer"...). libpq rejects unknown ones, so they're dropped.
+_NON_LIBPQ_PARAMS = frozenset(
+    {"supa", "pgbouncer", "connection_limit", "pool_timeout", "schema", "statement_cache_size"}
+)
+_SUPABASE_POOLER_REGION = re.compile(r"@aws-\d+-([a-z]+-[a-z]+-\d+)\.pooler\.supabase\.com")
+
+
+def _strip_non_libpq_params(url: str) -> str:
+    base, sep, query = url.partition("?")
+    if not sep:
+        return url
+    kept = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k.lower() not in _NON_LIBPQ_PARAMS]
+    return base + ("?" + urlencode(kept) if kept else "")
 
 
 class Settings(BaseSettings):
@@ -20,7 +37,11 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 
     # --- PostgreSQL ------------------------------------------------------
-    database_url: str = "postgresql+psycopg://speaklord:speaklord@localhost:5432/speaklord"
+    # DATABASE_URL, else POSTGRES_URL (what Vercel's Supabase/Neon integrations inject: the pooled URL).
+    database_url: str = Field(
+        default="postgresql+psycopg://speaklord:speaklord@localhost:5432/speaklord",
+        validation_alias=AliasChoices("database_url", "postgres_url"),
+    )
     database_pool_size: int = 5
     database_max_overflow: int = 10
     # Serverless (Vercel sets VERCEL=1 automatically): no connection pool kept between invocations,
@@ -34,7 +55,13 @@ class Settings(BaseSettings):
     redis_url: str | None = "redis://localhost:6379/0"
     tts_queue_name: str = "speaklord:tts:jobs"
 
-    # --- S3 / MinIO --------------------------------------------------------
+    # --- S3 / MinIO / Supabase Storage ---------------------------------------
+    # Supabase (e.g. via Vercel's integration): when SUPABASE_URL is set and S3_ENDPOINT_URL isn't,
+    # the endpoint is {SUPABASE_URL}/storage/v1/s3. The S3 access keys are never injected: create
+    # them in Supabase (Storage > Settings > S3 access keys) and set S3_ACCESS_KEY / S3_SECRET_KEY.
+    supabase_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("supabase_url", "next_public_supabase_url")
+    )
     s3_endpoint_url: str = "http://localhost:9000"
     # Endpoint the *phone* can reach. Presigned URLs are signed for this host,
     # so it must be the address clients use (e.g. http://192.168.1.20:9000).
@@ -42,7 +69,8 @@ class Settings(BaseSettings):
     s3_access_key: str = "minioadmin"
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "speak-lord-audio"
-    s3_region: str = "us-east-1"
+    # Unset: taken from a Supabase pooler host (aws-0-<region>.pooler.supabase.com), else us-east-1.
+    s3_region: str | None = None
     presigned_url_ttl_seconds: int = Field(default=900, ge=60, le=7 * 24 * 3600)
 
     # --- TTS ---------------------------------------------------------------
@@ -89,7 +117,14 @@ class Settings(BaseSettings):
     worker_sweep_interval_seconds: int = 60
 
     @field_validator(
-        "sarvam_api_key", "sarvam_temperature", "tts_http_url", "tts_http_api_key", "redis_url", mode="before"
+        "sarvam_api_key",
+        "sarvam_temperature",
+        "tts_http_url",
+        "tts_http_api_key",
+        "redis_url",
+        "supabase_url",
+        "s3_region",
+        mode="before",
     )
     @classmethod
     def _blank_is_none(cls, value: object) -> object:
@@ -102,7 +137,7 @@ class Settings(BaseSettings):
         # Hosted Postgres (Supabase, Neon, Vercel Postgres) hands out postgres:// URLs; SQLAlchemy
         # would pick psycopg2, which isn't installed. Use psycopg 3.
         if isinstance(value, str):
-            value = value.strip()
+            value = _strip_non_libpq_params(value.strip())
             for prefix in ("postgres://", "postgresql://"):
                 if value.startswith(prefix):
                     return "postgresql+psycopg://" + value[len(prefix) :]
@@ -112,8 +147,17 @@ class Settings(BaseSettings):
     def _pick_default_voice(self) -> "Settings":
         if not self.tts_default_voice.strip():
             self.tts_default_voice = SARVAM_VOICE_ID if self.sarvam_api_key else "te-espeak"
+        if self.serverless and "redis_url" not in self.model_fields_set:
+            self.redis_url = None  # the localhost default never exists on Vercel; set REDIS_URL to opt in
         if self.redis_url is None:
             self.tts_on_demand = False  # nothing would ever consume the jobs
+        if self.supabase_url and "s3_endpoint_url" not in self.model_fields_set:
+            self.s3_endpoint_url = self.supabase_url.rstrip("/") + "/storage/v1/s3"
+            if "s3_public_endpoint_url" not in self.model_fields_set:
+                self.s3_public_endpoint_url = self.s3_endpoint_url
+        if not self.s3_region:
+            match = _SUPABASE_POOLER_REGION.search(self.database_url)
+            self.s3_region = match.group(1) if match else "us-east-1"
         return self
 
 

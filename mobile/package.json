@@ -14,7 +14,8 @@
     "set-api-url": "node scripts/set-api-url.mjs",
     "cap:sync": "npm run build && cap sync",
     "cap:android": "npm run build && cap sync android && cap open android",
-    "cap:ios": "npm run build && cap sync ios && cap open ios"
+    "cap:ios": "npm run build && cap sync ios && cap open ios",
+    "build:vercel": "node scripts/set-api-url.mjs && ng build"
   },
   "private": true,
   "packageManager": "npm@10.9.8",

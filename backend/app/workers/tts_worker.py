@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import Settings, get_settings
 from app.core.database import get_session_factory
 from app.core.logging import configure_logging
-from app.models import AudioAsset, AudioStatus, Book, Chapter, Verse
+from app.models import AudioAsset, AudioStatus, Book, Chapter, Verse, verse_text_sha256
 from app.services.audio_service import compute_text_hash, speech_text_for
 from app.services.job_queue import JobQueue, RedisJobQueue, get_job_queue
 from app.services.storage import StorageService, get_storage
@@ -131,6 +131,7 @@ class TTSWorker:
                     metadata={"voice": asset.voice_id, "ref": f"{asset.book_code}.{asset.chapter}.{asset.verse}"},
                 )
                 asset.text_hash = compute_text_hash(speech_text, asset.voice_id)
+                asset.expected_text_hash = verse_text_sha256(row.text)
                 asset.duration_ms = result.duration_ms
                 asset.size_bytes = len(result.audio)
                 asset.status = AudioStatus.READY.value

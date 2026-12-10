@@ -28,7 +28,7 @@ export interface Chapter {
   verses: Verse[];
 }
 
-export type AudioStatus = 'pending' | 'processing' | 'ready' | 'failed';
+export type AudioStatus = 'pending' | 'processing' | 'ready' | 'failed' | 'stale';
 
 export interface VerseAudio {
   verse: number;

@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
-from app.models import AudioAsset, AudioStatus, Book, Chapter, Verse
+from app.models import AudioAsset, AudioStatus, Book, Chapter, Verse, verse_text_sha256
 from app.services.audio_service import compute_text_hash, speech_text_for
 from app.services.storage import build_object_key
 from app.workers.engines.base import TTSEngine, TTSEngineError
@@ -39,6 +39,7 @@ class VerseJob:
     verse: int
     speech_text: str
     text_hash: str
+    verse_sha256: str = ""  # verses.text_sha256 of the text being voiced
 
     @property
     def ref(self) -> str:
@@ -102,15 +103,20 @@ def find_missing(
         report.candidates += 1
         speech = speech_text_for(settings, text, name_te, ch, v)
         text_hash = compute_text_hash(speech, voice_id)
+        verse_sha256 = verse_text_sha256(text)
         asset = assets.get((code, ch, v))
         if asset is not None:
-            if asset.status == AudioStatus.READY and asset.text_hash == text_hash:
+            if (
+                asset.status == AudioStatus.READY
+                and asset.text_hash == text_hash
+                and asset.expected_text_hash == verse_sha256
+            ):
                 report.already_ready += 1
                 continue
             if asset.status == AudioStatus.PROCESSING and _aware(asset.updated_at) > busy_cutoff:
                 report.busy += 1
                 continue
-        jobs.append(VerseJob(code, ch, v, speech, text_hash))
+        jobs.append(VerseJob(code, ch, v, speech, text_hash, verse_sha256))
     return jobs, report
 
 
@@ -217,7 +223,11 @@ def _claim(session_factory: sessionmaker[Session], job: VerseJob, voice_id: str)
                 minio_object_key=build_object_key(job.book_code, job.chapter, job.verse, voice_id),
             )
             db.add(asset)
-        elif asset.status == AudioStatus.READY and asset.text_hash == job.text_hash:
+        elif (
+            asset.status == AudioStatus.READY
+            and asset.text_hash == job.text_hash
+            and asset.expected_text_hash == job.verse_sha256
+        ):
             return False  # finished meanwhile
         asset.text_hash = job.text_hash
         asset.status = AudioStatus.PROCESSING.value
@@ -252,6 +262,7 @@ def _finish(
         if error is None:
             asset.status = AudioStatus.READY.value
             asset.text_hash = job.text_hash
+            asset.expected_text_hash = job.verse_sha256 or None
             asset.duration_ms = duration_ms
             asset.size_bytes = size
             asset.error = None

@@ -38,6 +38,11 @@ def compute_text_hash(speech_text: str, voice_id: str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _matches(asset: AudioAsset, text_hash: str, verse_sha256: str | None) -> bool:
+    """Ready audio is current only if both the speech pipeline hash and the verse text hash agree."""
+    return asset.text_hash == text_hash and (verse_sha256 is None or asset.expected_text_hash == verse_sha256)
+
+
 @dataclass(frozen=True)
 class VerseAudio:
     verse: int
@@ -57,7 +62,7 @@ class AudioService:
 
     def _validate_voice(self, voice_id: str) -> None:
         if get_voice(self.settings, voice_id) is None:
-            raise BadRequestError(f"Unknown or disabled voice {voice_id!r}", code="unknown_voice")
+            raise BadRequestError(f"Unknown or disabled voice {voice_id[:64]!r}", code="unknown_voice")
 
     def chapter_audio(
         self,
@@ -91,10 +96,12 @@ class AudioService:
         }
 
         to_enqueue: list[AudioAsset] = []
+        text_hash_of: dict[int, str] = {}
         for v in verses:
             text_hash = compute_text_hash(
                 speech_text_for(self.settings, v.text, book.name_te, chapter_number, v.number), voice_id
             )
+            text_hash_of[v.number] = text_hash
             asset = existing.get(v.number)
             if asset is None:
                 if not generate:
@@ -112,10 +119,12 @@ class AudioService:
                 existing[v.number] = asset
                 to_enqueue.append(asset)
             elif generate and (
-                (asset.status == AudioStatus.READY and asset.text_hash != text_hash)
+                asset.status == AudioStatus.STALE
+                or (asset.status == AudioStatus.READY and not _matches(asset, text_hash, v.text_sha256))
                 or (asset.status == AudioStatus.FAILED and retry_failed)
             ):
-                # Verse text / pipeline changed, or a manual retry: regenerate in place.
+                # Verse text / pipeline changed (the DB trigger marks such rows 'stale'), or a
+                # manual retry: regenerate in place.
                 asset.status = AudioStatus.PENDING.value
                 asset.text_hash = text_hash
                 asset.attempts = 0
@@ -139,11 +148,12 @@ class AudioService:
             asset = existing.get(v.number)
             if asset is None:
                 continue
-            ready = asset.status == AudioStatus.READY
+            ready = asset.status == AudioStatus.READY and _matches(asset, text_hash_of[v.number], v.text_sha256)
             results.append(
                 VerseAudio(
                     verse=v.number,
-                    status=asset.status,
+                    # Never hand out audio for text that has since changed.
+                    status=asset.status if ready or asset.status != AudioStatus.READY else AudioStatus.STALE.value,
                     url=self.storage.presigned_get_url(asset.minio_object_key) if ready else None,
                     duration_ms=asset.duration_ms if ready else None,
                     object_key=asset.minio_object_key,

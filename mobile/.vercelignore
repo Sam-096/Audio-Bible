@@ -1,0 +1,7 @@
+# Web deploy only needs the Angular sources; native projects and build output stay local.
+android
+ios
+node_modules
+dist
+.angular
+www

@@ -54,3 +54,7 @@ Thumbs.db
 
 # --- Vercel ---
 .vercel/
+
+# Machine-local agent skill links (recreate with: npx skills add vercel-labs/agent-skills)
+.claude/skills/
+.claude/settings.local.json

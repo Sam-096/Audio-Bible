@@ -100,3 +100,63 @@ def test_audio_without_queue_serves_only_stored_audio(client, session_factory) -
         from app.models import AudioAsset
 
         assert db.query(AudioAsset).count() == 0  # nothing marked pending that no worker would pick up
+
+
+# --- Vercel Supabase integration variables ----------------------------------------------------
+POOLED = (
+    "postgres://postgres.abcdefgh:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    "?sslmode=require&supa=base-pooler.x"
+)
+
+
+def _clean_env(monkeypatch) -> None:
+    for name in ("DATABASE_URL", "POSTGRES_URL", "SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL", "S3_ENDPOINT_URL",
+                 "S3_PUBLIC_ENDPOINT_URL", "S3_REGION"):  # fmt: skip
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_reads_supabase_integration_variables(monkeypatch) -> None:
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", POOLED)
+    monkeypatch.setenv("SUPABASE_URL", "https://abcdefgh.supabase.co/")
+    s = Settings()
+    # psycopg 3 driver, libpq-incompatible "supa" parameter dropped, sslmode kept
+    assert s.database_url == (
+        "postgresql+psycopg://postgres.abcdefgh:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+        "?sslmode=require"
+    )
+    assert s.s3_endpoint_url == "https://abcdefgh.supabase.co/storage/v1/s3"
+    assert s.s3_public_endpoint_url == s.s3_endpoint_url
+    assert s.s3_region == "ap-south-1"  # from the pooler host
+
+
+def test_explicit_variables_win_over_integration_ones(monkeypatch) -> None:
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("POSTGRES_URL", POOLED)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.com/x")
+    monkeypatch.setenv("SUPABASE_URL", "https://abcdefgh.supabase.co")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://r2.example.com")
+    monkeypatch.setenv("S3_REGION", "auto")
+    s = Settings()
+    assert s.database_url == "postgresql+psycopg://u:p@db.example.com/x"
+    assert s.s3_endpoint_url == "https://r2.example.com" and s.s3_public_endpoint_url is None
+    assert s.s3_region == "auto"
+
+
+def test_defaults_without_supabase(monkeypatch) -> None:
+    _clean_env(monkeypatch)
+    s = Settings()
+    assert s.s3_endpoint_url == "http://localhost:9000" and s.s3_region == "us-east-1"
+    assert Settings(database_url="postgresql://u:p@h/x?pgbouncer=true").database_url == "postgresql+psycopg://u:p@h/x"
+
+
+def test_serverless_without_redis_url_has_no_queue(monkeypatch) -> None:
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    s = Settings()
+    assert s.redis_url is None and s.tts_on_demand is False  # not the localhost default
+    monkeypatch.setenv("REDIS_URL", "rediss://default:x@example.upstash.io:6379")
+    assert Settings().redis_url.startswith("rediss://")  # explicit opt-in still works
+    monkeypatch.delenv("VERCEL")
+    monkeypatch.delenv("REDIS_URL")
+    assert Settings().redis_url == "redis://localhost:6379/0"  # docker/local default unchanged

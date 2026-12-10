@@ -94,6 +94,173 @@ docker compose run --rm -v "${PWD}\my_chapters.json:/data/my.json:ro" migrate `
 Re-importing changed text is safe: the next request for that verse sees a different `text_hash` and
 regenerates its audio automatically.
 
+### Prototype: full Telugu text from AO Lab (bible.helloao.org), recommended
+
+`backend/scripts/import_helloao_telugu.py` imports Telugu text from the free, keyless
+[AO Lab Free Use Bible API](https://bible.helloao.org). It reuses the Bolls importer's pipeline:
+Telugu-script check, one transaction per book, `verses.source` edition tags (default
+`prototype-helloao`) and `--purge-edition`.
+
+Telugu translations on AO Lab (checked 2026-12-10; run `--list` for the current set):
+
+| ID | Translation | Licence |
+|---|---|---|
+| `tel_wp` | Telugu Bible (Wordproject), పవిత్ర బైబిల్ | **Public domain** (default) |
+| `tel_irv` | Indian Revised Version 2019 | CC BY-SA: credit required, share-alike |
+| `tel_otsa` | Biblica® Open Telugu Contemporary | CC BY-SA: credit required, share-alike |
+
+Without `--translation`, the script picks `tel_wp`, the only public-domain one. If you choose
+`tel_irv` or `tel_otsa`, it prints the attribution notice; show that credit in the app wherever the
+text appears.
+
+How the text is extracted: the script calls `/api/{id}/books.json`, then each
+`/api/{id}/{BOOK}/{chapter}.json`. From a chapter's `content` it keeps only `verse` items. Psalm titles
+(`hebrew_subtitle`), headings and `line_break` items aren't verses. Inside a verse, plain strings and
+`{"text": ...}` runs (poetry lines, words of Jesus) are joined with spaces. Footnote references
+(`{"noteId": n}`) and `{"lineBreak": true}` are dropped. The text is NFC-normalised, and zero-width
+joiners/non-joiners are kept.
+
+```powershell
+cd F:\Speak-Lord\infra
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --list
+# One chapter (quick test):
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --mode chapter --book PSA --chapter 23
+# Whole Bible: 1,189 chapter requests, 4 in parallel, about 3-4 minutes. Dry-run first:
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --translation tel_wp --dry-run
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --translation tel_wp
+# One book:
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --translation tel_wp --book JHN
+# Remove everything this importer wrote:
+docker compose run --rm migrate python scripts/import_helloao_telugu.py --purge-edition prototype-helloao
+```
+
+Re-runs are no-ops ("+0 new, 0 updated"). An interrupted bulk run keeps the books already saved, so
+just run it again. Exit codes: `0` ok, `1` AO Lab or data problem, `2` bad arguments.
+
+**Against Supabase:** run `alembic upgrade head` first, then the import, adding
+`-e DATABASE_URL=$db` as in the Bolls section below. Check the result with the SQL queries there;
+the `edition` totals then show `prototype-helloao`.
+
+**Check the API:**
+
+```powershell
+$api = "http://localhost:8000"
+(Invoke-RestMethod "$api/api/v1/books/PSA/chapters/23").verses | Format-Table number, text
+(Invoke-RestMethod "$api/api/v1/books") | Where-Object { $_.available_chapters.Count -lt $_.chapter_count } |
+  Select-Object code, chapter_count, @{n='loaded';e={$_.available_chapters.Count}}   # empty after a full import
+```
+
+**Things to know:**
+
+- **The sample seed keeps imported text.** `docker compose up` re-runs
+  `seed_sample_telugu_bible.py`. It never overwrites a verse that carries an edition tag, and logs
+  `N kept (imported edition)`. Files you load explicitly with `--file` still overwrite.
+- **Stored audio for changed verses is outdated.** The audio endpoint keeps serving the old recording
+  until it's regenerated. With `TTS_ON_DEMAND=true`, playing the chapter in the app queues
+  regeneration (paid for Sarvam). Otherwise run `scripts/pregenerate_sarvam_tts.py`, which finds the
+  stale verses. A full Bible is several million characters, so dry-run that too.
+- **Source quirk:** `tel_wp` sometimes joins two poetry lines without a space
+  (e.g. Psalm 23:2 "…చున్నాడుశాంతికరమైన…"). That's in the source text. The BSI text replaces it.
+
+### Prototype: full Telugu text from the Bolls Bible API
+
+`backend/scripts/import_bolls_telugu.py` pulls a whole translation from the free
+[Bolls Bible API](https://bolls.life) (no key) into `books` / `chapters` / `verses`, for prototyping
+until the licensed Bible Society of India (BSI) text arrives.
+
+> **Status (checked 2026-12-10): Bolls lists no Telugu translation, so use the AO Lab importer
+> above.** It has Hindi, Kannada,
+> Malayalam and Tamil, but no Telugu. Until it adds one, the script stops with a clear message and
+> writes nothing. Run `--list` to check again: Telugu entries are starred.
+
+What it does:
+
+- **Book mapping:** Bolls numbers books 1–66 in the Protestant canon order, which is our
+  `books.position`: 1 → `GEN`, 19 → `PSA`, 40 → `MAT`, 66 → `REV`. Numbers above 66
+  (deuterocanon) are ignored, and so are chapters outside our canonical counts.
+- **Text cleanup:** footnote markers (`<sup>…</sup>`, `ⓐ`) and Strong's numbers (`<S>…</S>`) are
+  dropped together with their content. `<br>` becomes a space, and other tags (`<i>`, `<b>`) are
+  removed but their text kept. HTML entities are decoded and the text is NFC-normalised. Zero-width
+  joiners, which shape Telugu conjuncts, are kept.
+- **Safety:** a translation must be listed under Telugu, or its text must be at least 60% Telugu
+  script. Otherwise nothing is written.
+- **Idempotent:** verses are matched on (book, chapter, verse). Each book is one transaction. A
+  re-run with the same data writes nothing ("+0 new, 0 updated"), and an interrupted run can simply
+  be re-run.
+- **Edition tag:** every verse written gets `verses.source = <--edition-tag>`, default
+  `prototype-bolls`. That makes the prototype text easy to count, overwrite or remove later.
+
+```powershell
+cd F:\Speak-Lord\infra
+# Which translations exist (Telugu first, starred):
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --list
+# Download + parse, report counts, write nothing:
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --translation <CODE> --dry-run
+# Whole Bible (default --mode bulk, ~20 MB download, about a minute):
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --translation <CODE>
+# One book from the bulk file, or one chapter via the get-text endpoint (quick test):
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --translation <CODE> --book JHN
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --translation <CODE> --mode chapter --book PSA --chapter 23
+```
+
+Omit `--translation` and the script picks the Telugu translation automatically if Bolls lists
+exactly one. Otherwise it lists the choices. Exit codes: `0` ok, `1` Bolls or data problem (the
+message says which), `2` bad arguments.
+
+**Against Supabase (or any hosted Postgres):** run the migrations first, because the importer needs
+the `verses.source` column (migration `0002`). Then pass the database URL for that command only:
+
+```powershell
+$db = Read-Host "DATABASE_URL (direct connection, port 5432)"
+docker compose run --rm -e DATABASE_URL=$db migrate alembic upgrade head
+docker compose run --rm -e DATABASE_URL=$db migrate python scripts/import_bolls_telugu.py --translation <CODE>
+```
+
+**Verify all 66 books.** Run this locally with
+`docker compose exec postgres psql -U speaklord -d speaklord`, or in the Supabase SQL editor:
+
+```sql
+-- One row per book; 'missing' > 0 means chapters weren't imported.
+SELECT b.position, b.code, b.chapter_count,
+       count(DISTINCT c.id)                  AS chapters,
+       count(v.id)                           AS verses,
+       b.chapter_count - count(DISTINCT c.id) AS missing
+FROM books b
+LEFT JOIN chapters c ON c.book_id = b.id
+LEFT JOIN verses   v ON v.chapter_id = c.id
+GROUP BY b.id ORDER BY b.position;
+
+-- Totals by edition (a complete Protestant Bible is 1,189 chapters, roughly 31,100 verses).
+SELECT coalesce(source, '(untagged)') AS edition, count(*) FROM verses GROUP BY 1;
+```
+
+**Check the API serves it:**
+
+```powershell
+$api = "http://localhost:8000"     # or https://<your-project>.vercel.app
+(Invoke-RestMethod "$api/api/v1/books") | Select-Object code, chapter_count, @{n='loaded';e={$_.available_chapters.Count}}
+(Invoke-RestMethod "$api/api/v1/books/JHN/chapters/3").verses | Where-Object number -eq 16
+(Invoke-RestMethod "$api/api/v1/books/REV/chapters/22").verse_count
+```
+
+In the app, the book picker then offers every chapter.
+
+**Audio impact:** importing new text changes each verse's `text_hash`, so any stored audio for those
+verses becomes stale. With `TTS_ON_DEMAND=true`, playing a chapter queues it again (paid for Sarvam).
+Run `scripts/pregenerate_sarvam_tts.py --dry-run` first: a whole Bible is several million characters.
+
+**Replacing it with BSI text later:** import the BSI data under its own tag (e.g.
+`--edition-tag bsi-te-ov` with a BSI importer that uses the same `upsert_book_text`). It overwrites
+matching verses, and their audio regenerates through `text_hash`. To remove the prototype rows
+first, or to find any leftovers:
+
+```powershell
+docker compose run --rm migrate python scripts/import_bolls_telugu.py --purge-edition prototype-bolls
+```
+
+`--purge-edition` deletes only verses with that tag, fixes `chapters.verse_count`, and removes
+chapters left empty. Untagged sample verses and other editions stay.
+
 ### Natural Telugu voice: Sarvam AI (recommended)
 
 Without a key the stack uses `te-espeak` (eSpeak NG): fully offline, but robotic. For natural, native
@@ -437,6 +604,27 @@ vercel --prod
 
 `VERCEL=1` is set by Vercel itself and switches the app into serverless mode. Locally you can force
 it with `SERVERLESS=true`.
+
+#### With the Supabase ↔ Vercel integration
+
+The integration injects its own variable names. `app/core/config.py` reads them, so you only add
+what Supabase can't provide:
+
+| Injected by the integration | Read as | Notes |
+|---|---|---|
+| `POSTGRES_URL` (transaction pooler, port 6543) | `DATABASE_URL` | The `supa=` query parameter is stripped (libpq rejects it). An explicit `DATABASE_URL` wins |
+| `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` | `S3_ENDPOINT_URL` = `{SUPABASE_URL}/storage/v1/s3` | Also `S3_PUBLIC_ENDPOINT_URL` unless set |
+| pooler host `aws-N-<region>.pooler.supabase.com` | `S3_REGION` | e.g. `ap-northeast-2`. An explicit `S3_REGION` wins |
+| `POSTGRES_URL_NON_POOLING` | not used by the app | Direct host `db.<ref>.supabase.co` is IPv6-only; for migrations/imports from a PC use the **session pooler** (`postgres.<ref>@<pooler-host>:5432`) |
+
+Still add yourself: `S3_ACCESS_KEY`, `S3_SECRET_KEY` (Supabase → Storage → S3 Connection → new
+access key), `S3_BUCKET` (create the bucket first), and `SARVAM_API_KEY`. Without `REDIS_URL`
+serverless mode runs with no job queue (the localhost default is ignored on Vercel).
+Functions are pinned to `icn1` (Seoul) in `backend/vercel.json`, next to the `ap-northeast-2` database.
+
+The web build of the app is a second Vercel project with Root Directory `mobile`
+(`mobile/vercel.json`, output `dist/mobile/browser`). Set its `API_BASE_URL` env var to the backend
+URL; `npm run build:vercel` bakes it into `environment.prod.ts`.
 
 ### 4.4 Check the deployment
 

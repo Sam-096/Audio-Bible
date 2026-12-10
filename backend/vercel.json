@@ -6,5 +6,8 @@
       "memory": 1024,
       "excludeFiles": "{tests/**,scripts/**,alembic/**,.venv/**,**/__pycache__/**,**/*.pyc,.pytest_cache/**,.ruff_cache/**,Dockerfile,.dockerignore,requirements-dev.txt,alembic.ini,*.md}"
     }
-  }
+  },
+  "regions": [
+    "icn1"
+  ]
 }

@@ -38,7 +38,10 @@ def seed(verse_files: list[Path], pregenerate: bool) -> ImportStats:
         for path in verse_files:
             for ch in load_json(path)["chapters"]:
                 verses = {int(n): t for n, t in ch["verses"].items()}
-                upsert_verses(db, ch["book"], int(ch["chapter"]), verses, stats)
+                # The bundled sample runs on every stack start: never revert text an importer tagged
+                # (import_helloao_telugu.py, import_bolls_telugu.py). Files passed with --file do overwrite.
+                keep = path == DATA / "sample_verses.json"
+                upsert_verses(db, ch["book"], int(ch["chapter"]), verses, stats, keep_tagged=keep)
                 seeded.append((ch["book"], int(ch["chapter"])))
         db.commit()
 
@@ -63,8 +66,8 @@ def main() -> None:
     configure_logging(get_settings().log_level)
     stats = seed([DATA / "sample_verses.json", *args.file], args.pregenerate)
     logger.info(
-        "Seed complete: %d books, %d chapters, %d verses inserted, %d updated",
-        stats.books, stats.chapters, stats.verses_inserted, stats.verses_updated,
+        "Seed complete: %d books, %d chapters, %d verses inserted, %d updated, %d kept (imported edition)",
+        stats.books, stats.chapters, stats.verses_inserted, stats.verses_updated, stats.verses_kept,
     )  # fmt: skip
 
 

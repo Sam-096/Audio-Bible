@@ -1,0 +1,22 @@
+# CLI uploads start at the repo root (both Vercel projects use a Root Directory).
+# Keep local environments, native projects and build outputs out of the upload.
+.git
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.env
+**/.env.*
+!**/.env.example
+mobile/android
+mobile/ios
+mobile/dist
+mobile/www
+mobile/.angular
+backend/tests
+.agents
+.claude
+infra
+*.apk
+*.ipa

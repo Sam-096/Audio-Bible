@@ -15,6 +15,9 @@ class ImportStats:
     chapters: int = 0
     verses_inserted: int = 0
     verses_updated: int = 0
+    verses_unchanged: int = 0
+    verses_kept: int = 0  # differed, but tagged with an edition and keep_tagged was set
+    skipped: int = 0  # verses outside the book's canonical chapters, or empty
 
 
 def upsert_books(db: Session, books: Iterable[Mapping], stats: ImportStats | None = None) -> ImportStats:
@@ -42,34 +45,88 @@ def upsert_verses(
     chapter_number: int,
     verses: Mapping[int, str],
     stats: ImportStats | None = None,
+    *,
+    source: str | None = None,
+    keep_tagged: bool = False,
 ) -> ImportStats:
     """Insert or update verses of one chapter. Existing verses not in ``verses`` are left alone."""
+    return upsert_book_text(
+        db, book_code, {chapter_number: verses}, stats, source=source, strict=True, keep_tagged=keep_tagged
+    )
+
+
+def upsert_book_text(
+    db: Session,
+    book_code: str,
+    chapters: Mapping[int, Mapping[int, str]],
+    stats: ImportStats | None = None,
+    *,
+    source: str | None = None,
+    strict: bool = False,
+    keep_tagged: bool = False,
+) -> ImportStats:
+    """Upsert many chapters of one book in a few queries (one batch per book for bulk imports).
+
+    Verses are matched on (chapter, number): new ones are inserted, changed text is updated (its
+    audio then becomes stale through text_hash), identical text is left untouched, so re-running an
+    import is a no-op. ``source`` tags each written verse with its edition; None leaves tags alone.
+    Chapters outside the book's canonical range raise when ``strict``, else are counted as skipped.
+    ``keep_tagged`` never overwrites a verse that carries an edition tag (used by the sample seed,
+    which runs on every stack start and must not revert imported text).
+    """
     stats = stats or ImportStats()
     book = db.scalar(select(Book).where(Book.code == book_code))
     if book is None:
         raise ValueError(f"Unknown book {book_code}; import book metadata first")
-    if not 1 <= chapter_number <= book.chapter_count:
-        raise ValueError(f"{book_code} has no chapter {chapter_number}")
 
-    chapter = db.scalar(select(Chapter).where(Chapter.book_id == book.id, Chapter.number == chapter_number))
-    if chapter is None:
-        chapter = Chapter(book_id=book.id, number=chapter_number, verse_count=0)
-        db.add(chapter)
-        db.flush()
+    wanted: dict[int, Mapping[int, str]] = {}
+    for number, verses in chapters.items():
+        if 1 <= number <= book.chapter_count:
+            wanted[number] = verses
+        elif strict:
+            raise ValueError(f"{book_code} has no chapter {number}")
+        else:
+            stats.skipped += len(verses)
+    if not wanted:
+        return stats
 
-    current = {v.number: v for v in db.scalars(select(Verse).where(Verse.chapter_id == chapter.id))}
-    for number, text in sorted(verses.items()):
-        text = " ".join(text.split())
-        verse = current.get(number)
-        if verse is None:
-            verse = Verse(chapter_id=chapter.id, number=number, text=text)
-            db.add(verse)
-            current[number] = verse
-            stats.verses_inserted += 1
-        elif verse.text != text:
-            verse.text = text  # audio for this verse becomes stale via text_hash
-            stats.verses_updated += 1
-    chapter.verse_count = len(current)
-    stats.chapters += 1
+    by_number = {
+        c.number: c for c in db.scalars(select(Chapter).where(Chapter.book_id == book.id, Chapter.number.in_(wanted)))
+    }
+    for number in wanted:
+        if number not in by_number:
+            by_number[number] = Chapter(book_id=book.id, number=number, verse_count=0)
+            db.add(by_number[number])
+    db.flush()
+
+    by_id = {c.id: c for c in by_number.values()}
+    current: dict[int, dict[int, Verse]] = {c.id: {} for c in by_number.values()}
+    for verse in db.scalars(select(Verse).where(Verse.chapter_id.in_(by_id))):
+        current[verse.chapter_id][verse.number] = verse
+
+    for number, verses in sorted(wanted.items()):
+        chapter = by_number[number]
+        existing = current[chapter.id]
+        for verse_number, raw in sorted(verses.items()):
+            text = " ".join(raw.split())
+            if verse_number < 1 or not text:
+                stats.skipped += 1
+                continue
+            verse = existing.get(verse_number)
+            if verse is None:
+                existing[verse_number] = Verse(chapter_id=chapter.id, number=verse_number, text=text, source=source)
+                db.add(existing[verse_number])
+                stats.verses_inserted += 1
+            elif keep_tagged and verse.source is not None and verse.source != source:
+                stats.verses_kept += 1
+            elif verse.text != text or (source is not None and verse.source != source):
+                verse.text = text
+                if source is not None:
+                    verse.source = source
+                stats.verses_updated += 1
+            else:
+                stats.verses_unchanged += 1
+        chapter.verse_count = len(existing)
+        stats.chapters += 1
     db.flush()
     return stats
