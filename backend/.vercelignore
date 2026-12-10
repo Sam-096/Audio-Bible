@@ -1,0 +1,18 @@
+# Not part of the serverless bundle. Batch TTS, migrations and the worker run elsewhere
+# (docker compose / a machine with ffmpeg), never in Vercel's request path.
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.env
+.env.*
+tests
+scripts
+alembic
+alembic.ini
+Dockerfile
+.dockerignore
+requirements-dev.txt
+*.db
+*.sqlite*

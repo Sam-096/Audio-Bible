@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from app.core.config import Settings
+from app.core.config import SARVAM_VOICE_ID, Settings
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,16 @@ def available_voices(settings: Settings) -> list[Voice]:
                 engine="http",
                 description="Self-hosted open-source neural TTS behind an OpenAI-compatible endpoint.",
                 options={"model": settings.tts_http_model, "voice": settings.tts_http_voice},
+            )
+        )
+    if settings.sarvam_api_key:
+        voices.append(
+            Voice(
+                voice_id=SARVAM_VOICE_ID,
+                name=f"Sarvam Bulbul ({settings.sarvam_tts_speaker or 'default'})",
+                engine="sarvam",
+                description="Sarvam AI neural Telugu voice: natural, native pronunciation (hosted API).",
+                options={"model": settings.sarvam_tts_model, "speaker": settings.sarvam_tts_speaker},
             )
         )
     return voices

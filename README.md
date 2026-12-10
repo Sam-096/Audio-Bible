@@ -6,10 +6,10 @@ caching.
 
 ```
 F:\Speak-Lord
-├── mobile/     Flutter app (Android + iOS): feature-first, Riverpod, just_audio + audio_service
+├── mobile/     Ionic 8 + Angular 21 (standalone, Signals, zoneless) + Capacitor 8 → Android & iOS
 ├── backend/    FastAPI + SQLAlchemy/Alembic (PostgreSQL) + Redis queue + S3/MinIO + TTS worker
 ├── infra/      docker-compose stack, .env.example, Windows run/build guide  ← start here
-└── .github/    CI (backend tests, Flutter analyze/test/APK) + unsigned iOS IPA build
+└── .github/    CI (backend tests, app tests + release APK) + unsigned iOS IPA build
 ```
 
 **Quick start:** see [`infra/README.md`](infra/README.md) for exact Windows commands to run the
@@ -18,12 +18,12 @@ backend, build the APK, and produce a sideloadable `.ipa`.
 ## How it works
 
 ```
- Flutter app ──GET /api/v1/books, /books/{b}/chapters/{c}──▶ FastAPI ──▶ PostgreSQL
+ Ionic app ──GET /api/v1/books, /books/{b}/chapters/{c}──▶ FastAPI ──▶ PostgreSQL
      │                                                          │
      │  GET /api/v1/audio/{b}/{c}  (poll until complete)        │ missing/stale verse audio
      │◀── per-verse status + short-lived presigned URLs ────────┤──▶ Redis queue ──▶ TTS worker
      │                                                                              │
-     └── downloads MP3s to device cache, then plays ◀── MinIO ◀── upload MP3 ───────┘
+     └── saves MP3s on device (Filesystem), plays natively ◀── MinIO ◀── upload MP3 ───────┘
                                                       telugu-bible/{book}/{chapter}/{verse}_{voice}.mp3
 ```
 
@@ -32,12 +32,14 @@ backend, build the APK, and produce a sideloadable `.ipa`.
   verse.
 * **Telugu normaliser** (`backend/app/services/telugu_normalizer.py`): Telugu/ASCII digits become
   words (`150` → `నూట యాభై`), and `23:1` becomes `ఇరవై మూడవ అధ్యాయము, ఒకటవ వచనము`.
-* **Pluggable TTS** (`backend/app/workers/engines/`): `espeak` (offline, zero setup) and `http`
-  (any OpenAI-compatible speech server hosting an open-source Telugu model such as Svara TTS).
-* **App playback:** one queue item per verse, so lock-screen next/previous moves by verse. The app
-  auto-advances to the next chapter and the reader follows it, highlighting and scrolling to the
-  active verse. Speed control runs 0.75×–2×. The whole chapter is downloaded before playback starts,
-  so it later plays offline.
+* **Pluggable TTS** (`backend/app/workers/engines/`): `sarvam` (Sarvam AI Bulbul: natural, native
+  Telugu pronunciation; default once `SARVAM_API_KEY` is set), `espeak` (offline, zero setup) and
+  `http` (any OpenAI-compatible speech server hosting an open-source Telugu model).
+* **App playback:** `@capgo/capacitor-native-audio` plays each verse through the native player
+  (MediaPlayer / AVAudioPlayer), so it keeps going with the screen locked; an Android
+  `mediaPlayback` foreground service keeps the process alive. The app auto-advances verse by verse
+  and on into the next chapter, highlighting and scrolling to the active verse. Speed: 0.75×, 1×,
+  1.25×. Each verse MP3 is saved under `Directory.Data` the first time and replayed from disk.
 
 ## API
 
@@ -47,7 +49,8 @@ backend, build the APK, and produce a sideloadable `.ipa`.
 | GET | `/api/v1/books` | 66 books (Telugu + English names), loaded chapters |
 | GET | `/api/v1/books/{book}/chapters/{n}` | Verses + previous/next chapter |
 | GET | `/api/v1/voices` | Enabled voices |
-| GET | `/api/v1/audio/{book}/{n}[/{verse}]?voice=` | Per-verse audio status + presigned URLs; queues missing audio |
+| GET | `/api/v1/audio/{book}/{n}[/{verse}]?voice=` | Per-verse audio status + presigned URLs; queues missing audio unless `TTS_ON_DEMAND=false` |
+| POST | `/api/v1/voice/navigate` | Multipart `file` (spoken request) → Sarvam STT → `(book, chapter, verse)` + stored audio URLs |
 
 ## Development
 
@@ -57,9 +60,9 @@ cd F:\Speak-Lord\backend
 py -3 -m venv .venv; .\.venv\Scripts\python -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python -m pytest; .\.venv\Scripts\python -m ruff check .
 
-# Mobile
+# Mobile (Node 22)
 cd F:\Speak-Lord\mobile
-flutter analyze; flutter test
+npm ci; npm test; npm start        # http://localhost:4200
 ```
 
 ## Bible text

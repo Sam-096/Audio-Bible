@@ -54,26 +54,34 @@ jobs:
     defaults:
       run:
         working-directory: mobile
+    env:
+      # Same caps as local builds (android/gradle.properties sizes the daemon itself).
+      GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Xmx2048m
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed lib test
-      - run: flutter analyze
-      - run: flutter test
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      - name: Point the app at the backend
+        run: npm run set-api-url -- "${{ inputs.api_base_url || vars.API_BASE_URL || 'http://10.0.2.2:8000' }}"
+      - run: npm run build
+      - run: npx cap sync android
       - name: Build release APK
-        run: |
-          flutter build apk --release \
-            --dart-define=API_BASE_URL="${{ inputs.api_base_url || vars.API_BASE_URL || 'http://10.0.2.2:8000' }}"
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: speak-lord-apk-${{ github.run_number }}
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
           retention-days: 14

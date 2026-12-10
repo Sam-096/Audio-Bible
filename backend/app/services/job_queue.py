@@ -6,12 +6,15 @@ re-enqueues stale pending rows.
 """
 
 import json
+import logging
 from functools import lru_cache
 from typing import Protocol
 
 import redis
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class JobQueue(Protocol):
@@ -20,7 +23,22 @@ class JobQueue(Protocol):
     def ping(self) -> None: ...
 
 
+class DisabledJobQueue:
+    """No Redis configured (serverless deploys): nothing is queued; audio comes from the batch job."""
+
+    enabled = False
+
+    def enqueue(self, asset_ids: list[int]) -> None:
+        if asset_ids:
+            logger.warning("Job queue disabled (REDIS_URL unset); not queueing %d verse(s)", len(asset_ids))
+
+    def ping(self) -> None:
+        pass
+
+
 class RedisJobQueue:
+    enabled = True
+
     def __init__(self, client: redis.Redis, name: str):
         self.client = client
         self.name = name
@@ -42,8 +60,14 @@ class RedisJobQueue:
 
 @lru_cache
 def get_redis() -> redis.Redis:
-    return redis.Redis.from_url(get_settings().redis_url, decode_responses=True, health_check_interval=30)
+    url = get_settings().redis_url
+    if not url:
+        raise RuntimeError("REDIS_URL is not set")
+    return redis.Redis.from_url(url, decode_responses=True, health_check_interval=30)
 
 
-def get_job_queue() -> RedisJobQueue:
-    return RedisJobQueue(get_redis(), get_settings().tts_queue_name)
+def get_job_queue() -> RedisJobQueue | DisabledJobQueue:
+    settings = get_settings()
+    if not settings.redis_url:
+        return DisabledJobQueue()
+    return RedisJobQueue(get_redis(), settings.tts_queue_name)

@@ -5,20 +5,29 @@ from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+
+
+def engine_options(settings: Settings) -> dict:
+    if settings.database_url.startswith("sqlite"):
+        return {"pool_pre_ping": True}
+    if settings.serverless:
+        # Each function instance may be frozen or discarded at any time: don't hold connections,
+        # and disable server-side prepared statements (incompatible with transaction poolers).
+        return {"poolclass": NullPool, "connect_args": {"prepare_threshold": None, "connect_timeout": 10}}
+    return {
+        "pool_pre_ping": True,
+        "pool_size": settings.database_pool_size,
+        "max_overflow": settings.database_max_overflow,
+    }
 
 
 @lru_cache
 def get_engine() -> Engine:
     settings = get_settings()
-    kwargs: dict = {"pool_pre_ping": True}
-    if not settings.database_url.startswith("sqlite"):
-        kwargs |= {
-            "pool_size": settings.database_pool_size,
-            "max_overflow": settings.database_max_overflow,
-        }
-    return create_engine(settings.database_url, **kwargs)
+    return create_engine(settings.database_url, **engine_options(settings))
 
 
 @lru_cache

@@ -27,9 +27,27 @@ def _http(voice: Voice, settings: Settings) -> TTSEngine:
     )
 
 
+def _sarvam(voice: Voice, settings: Settings) -> TTSEngine:
+    from app.workers.engines.sarvam import SarvamTTSEngine
+
+    if not settings.sarvam_api_key:
+        raise TTSEngineError("SARVAM_API_KEY is not configured", retryable=False)
+    return SarvamTTSEngine(
+        settings.sarvam_api_key,
+        model=voice.options["model"],  # SARVAM_TTS_MODEL
+        speaker=voice.options.get("speaker") or None,  # SARVAM_TTS_SPEAKER
+        pace=settings.sarvam_pace,
+        sample_rate=settings.sarvam_sample_rate,
+        temperature=settings.sarvam_temperature,
+        url=settings.sarvam_api_url,
+        timeout=settings.sarvam_timeout_seconds,
+    )
+
+
 ENGINE_FACTORIES: dict[str, Callable[[Voice, Settings], TTSEngine]] = {
     "espeak": _espeak,
     "http": _http,
+    "sarvam": _sarvam,
 }
 
 

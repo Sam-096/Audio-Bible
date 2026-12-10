@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Speak Lord</string>
+    <string name="title_activity_main">Speak Lord</string>
+    <string name="package_name">com.speaklord.app</string>
+    <string name="custom_url_scheme">com.speaklord.app</string>
+</resources>

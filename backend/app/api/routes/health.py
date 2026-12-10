@@ -10,6 +10,7 @@ router = APIRouter(prefix="/health", tags=["health"])
 logger = logging.getLogger(__name__)
 
 
+@router.get("")
 @router.get("/live")
 def live() -> dict:
     """Process is up (used by container liveness checks)."""
@@ -25,6 +26,9 @@ def ready(db: DbSession, storage: Storage, queue: Queue) -> JSONResponse:
         "redis": queue.ping,
         "storage": storage.ping,
     }
+    if not getattr(queue, "enabled", True):
+        del probes["redis"]
+        checks["redis"] = "disabled"  # serverless: no queue, batch-generated audio only
     for name, probe in probes.items():
         try:
             probe()
@@ -32,7 +36,7 @@ def ready(db: DbSession, storage: Storage, queue: Queue) -> JSONResponse:
         except Exception as exc:
             logger.warning("Readiness check %s failed: %s", name, exc)
             checks[name] = "error"
-    healthy = all(v == "ok" for v in checks.values())
+    healthy = all(v in ("ok", "disabled") for v in checks.values())
     return JSONResponse(
         status_code=200 if healthy else 503, content={"status": "ok" if healthy else "degraded", "checks": checks}
     )

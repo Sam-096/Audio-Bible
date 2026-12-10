@@ -1,6 +1,8 @@
-# Builds an UNSIGNED Runner.ipa for sideloading (e.g. Sideloadly on Windows signs it with your Apple ID).
+# Builds an UNSIGNED Runner.ipa (Ionic + Capacitor app) for sideloading. Sideloadly on Windows
+# re-signs it with your Apple ID.
 # Trigger: GitHub -> Actions -> "Build unsigned iOS IPA" -> Run workflow
-#   or:   gh workflow run build_ios_unsigned.yml -f api_base_url=https://api.example.org
+#   or:   gh workflow run build_ios_unsigned.yml -f api_base_url=http://192.168.1.20:8000
+#   or:   push a tag v*  (git tag v0.1.0; git push origin v0.1.0)
 name: Build unsigned iOS IPA
 
 on:
@@ -10,10 +12,6 @@ on:
         description: "Backend URL baked into the app (must be reachable from the iPhone)"
         required: true
         default: "http://192.168.1.20:8000"
-      flutter_version:
-        description: "Flutter version (blank = latest stable)"
-        required: false
-        default: ""
   push:
     tags: ["v*"]
 
@@ -36,35 +34,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-node@v4
         with:
-          channel: stable
-          flutter-version: ${{ inputs.flutter_version }}
-          cache: true
-
-      - name: Flutter doctor
-        run: flutter --version && flutter doctor -v
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
 
       - name: Install dependencies
-        run: flutter pub get
+        run: npm ci
 
-      - name: Analyze and test
-        run: |
-          flutter analyze --no-fatal-infos
-          flutter test
+      - name: Point the app at the backend
+        run: npm run set-api-url -- "$API_BASE_URL"
 
-      - name: Build iOS (release, no codesign)
-        run: |
-          flutter build ios --release --no-codesign \
-            --dart-define=API_BASE_URL="$API_BASE_URL" \
-            --build-number=${{ github.run_number }}
+      - name: Test
+        run: npm test
 
-      - name: Package Runner.ipa
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Capacitor iOS project (copies web build, runs pod install)
+        run: npx cap sync ios
+
+      - name: Build unsigned Xcode archive
         run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release \
+            -sdk iphoneos -archivePath build/App.xcarchive archive \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} | tail -n 80
+
+      - name: Package Payload/App.app into Runner.ipa
+        run: |
+          APP="build/App.xcarchive/Products/Applications/App.app"
+          test -d "$APP" || { echo "App.app not found in archive"; exit 1; }
           rm -rf build/ipa && mkdir -p build/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
-          cd build/ipa && zip -qry Runner.ipa Payload
-          ls -lh Runner.ipa
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry Runner.ipa Payload)
+          ls -lh build/ipa/Runner.ipa
 
       - uses: actions/upload-artifact@v4
         with:

@@ -71,6 +71,8 @@ class AudioService:
     ) -> tuple[Chapter, list[VerseAudio]]:
         """Return per-verse audio state for a chapter, queueing generation for missing/stale verses."""
         self._validate_voice(voice_id)
+        # Batch-only mode (TTS_ON_DEMAND=false): never queue synthesis from a listener's request.
+        generate = generate and self.settings.tts_on_demand
         chapter = bible_service.get_chapter(self.db, book_code, chapter_number)
         book = chapter.book
         verses = chapter.verses if verse is None else [v for v in chapter.verses if v.number == verse]

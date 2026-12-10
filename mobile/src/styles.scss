@@ -1,0 +1,25 @@
+/* Ionic core + utilities */
+@use '@ionic/angular/css/core.css';
+@use '@ionic/angular/css/normalize.css';
+@use '@ionic/angular/css/structure.css';
+@use '@ionic/angular/css/typography.css';
+@use '@ionic/angular/css/padding.css';
+@use '@ionic/angular/css/flex-utils.css';
+@use '@ionic/angular/css/display.css';
+/* Dark palette, applied when <html> has .ion-palette-dark (toggled by SettingsService) */
+@use '@ionic/angular/css/palettes/dark.class.css';
+
+@use './theme/fonts';
+@use './theme/variables';
+
+html,
+body {
+  font-feature-settings: 'kern';
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Book/chapter picker & settings open as rounded sheets */
+ion-modal.sheet-modal {
+  --border-radius: 20px;
+}

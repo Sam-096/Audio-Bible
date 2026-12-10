@@ -157,6 +157,8 @@ def main() -> None:
     storage = get_storage()
     storage.ensure_bucket()
     queue = get_job_queue()
+    if not isinstance(queue, RedisJobQueue):
+        raise SystemExit("The TTS worker needs REDIS_URL (it consumes the Redis job queue).")
     worker = TTSWorker(settings, get_session_factory(), storage, queue, EngineRegistry(settings))
     worker.run_forever(queue)
 
