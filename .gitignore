@@ -58,3 +58,8 @@ Thumbs.db
 # Machine-local agent skill links (recreate with: npx skills add vercel-labs/agent-skills)
 .claude/skills/
 .claude/settings.local.json
+
+# --- Generated audio (lives in object storage, never in git) ---
+*.mp3
+*.wav
+*.ogg
