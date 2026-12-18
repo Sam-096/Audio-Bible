@@ -9,32 +9,25 @@ import {
 } from '@angular/core';
 import {
   IonButton,
-  IonButtons,
   IonContent,
   IonHeader,
-  IonIcon,
-  IonItem,
   IonLabel,
-  IonList,
-  IonNote,
   IonSearchbar,
   IonSegment,
   IonSegmentButton,
-  IonSpinner,
-  IonTitle,
   IonToolbar,
   ModalController,
 } from '@ionic/angular/standalone';
-import { addIcons } from 'ionicons';
-import { chevronBack, close } from 'ionicons/icons';
 
+import { IconComponent } from '../../../core/ui/icon.component';
+import { FAMILIES, familyOf } from '../../../core/models/book-families';
 import { Book, ChapterRef, Testament } from '../../../core/models/api.models';
 import { BibleRepository } from '../data/bible.repository';
 
 /**
- * Two-step modal: pick one of the 66 books (OT/NT tabs + search), then a chapter.
- * Chapters whose Telugu text isn't on the server yet are shown but disabled.
- * Dismisses with a ChapterRef, or nothing when closed.
+ * Two-step sheet: pick one of the 66 books (OT/NT tabs + search, grouped by family under ruled
+ * heads), then a chapter from a ruled grid. Chapters whose Telugu text isn't on the server yet are
+ * shown but disabled. Dismisses with a ChapterRef, or nothing when closed.
  */
 @Component({
   selector: 'app-book-chapter-picker',
@@ -42,172 +35,397 @@ import { BibleRepository } from '../data/bible.repository';
   imports: [
     IonHeader,
     IonToolbar,
-    IonTitle,
-    IonButtons,
     IonButton,
-    IonIcon,
+    IconComponent,
     IonContent,
     IonSearchbar,
     IonSegment,
     IonSegmentButton,
     IonLabel,
-    IonList,
-    IonItem,
-    IonNote,
-    IonSpinner,
   ],
   template: `
-    <ion-header>
+    <ion-header class="ion-no-border">
       <ion-toolbar>
-        @if (selectedBook(); as book) {
-          <ion-buttons slot="start">
-            <ion-button (click)="selectedBook.set(null)" aria-label="Back to books">
-              <ion-icon slot="icon-only" name="chevron-back" />
-            </ion-button>
-          </ion-buttons>
-          <ion-title>{{ book.name_te }}</ion-title>
-        } @else {
-          <ion-title>పుస్తకాలు · Books</ion-title>
-        }
-        <ion-buttons slot="end">
-          <ion-button (click)="close()" aria-label="Close">
-            <ion-icon slot="icon-only" name="close" />
-          </ion-button>
-        </ion-buttons>
+        <div class="bar">
+          @if (selectedBook(); as book) {
+            <button type="button" class="icon-btn back" (click)="selectedBook.set(null)">
+              <sl-icon name="chevron-left" />
+              <span class="visually-hidden">పుస్తకాలకు తిరిగి · Back to books</span>
+            </button>
+            <h2 class="sheet-title" lang="te">{{ book.name_te }}</h2>
+          } @else {
+            <h2 class="sheet-title">
+              <span lang="te">పుస్తకాలు</span>
+              <span class="en" lang="en">Books</span>
+            </h2>
+          }
+          <button type="button" class="icon-btn" (click)="close()">
+            <sl-icon name="close" />
+            <span class="visually-hidden">మూసివేయి · Close</span>
+          </button>
+        </div>
       </ion-toolbar>
 
       @if (!selectedBook()) {
-        <ion-toolbar>
+        <div class="filters">
           <ion-segment [value]="testament()" (ionChange)="setTestament($event.detail.value)">
-            <ion-segment-button value="OT"><ion-label>పాత నిబంధన</ion-label></ion-segment-button>
-            <ion-segment-button value="NT"><ion-label>క్రొత్త నిబంధన</ion-label></ion-segment-button>
+            <ion-segment-button value="OT"
+              ><ion-label lang="te">పాత నిబంధన</ion-label></ion-segment-button
+            >
+            <ion-segment-button value="NT"
+              ><ion-label lang="te">క్రొత్త నిబంధన</ion-label></ion-segment-button
+            >
           </ion-segment>
-        </ion-toolbar>
-        <ion-toolbar>
           <ion-searchbar
-            placeholder="Search · వెతకండి"
+            class="search"
+            placeholder="వెతకండి · Search…"
             [debounce]="120"
             [value]="query()"
             (ionInput)="query.set($event.detail.value ?? '')"
           />
-        </ion-toolbar>
+        </div>
       }
     </ion-header>
 
     <ion-content>
       @if (selectedBook(); as book) {
-        <p class="hint">
-          {{ book.name_en }} · {{ book.chapter_count }} chapters.
+        <div class="book-hero">
+          <p class="book-line">
+            <span class="mark" [style.background]="famVar(book)" aria-hidden="true"></span>
+            <span lang="en">{{ book.name_en }}</span>
+            <span>{{ book.chapter_count }} అధ్యాయాలు</span>
+          </p>
           @if (book.available_chapters.length < book.chapter_count) {
-            Highlighted chapters have Telugu text on the server.
+            <p class="book-note">
+              <span lang="te">బూడిద రంగు అధ్యాయాలు ఇంకా అందుబాటులో లేవు</span>
+              <span lang="en">Grey chapters aren't available yet.</span>
+            </p>
           }
-        </p>
-        <div class="chapter-grid" role="list">
+        </div>
+        <div class="chapter-grid" role="list" [attr.aria-label]="book.name_te">
           @for (n of chapterNumbers(); track n) {
-            <button
-              type="button"
-              role="listitem"
-              class="chapter"
-              [class.available]="isAvailable(book, n)"
-              [class.current]="book.code === current()?.book && n === current()?.chapter"
-              [disabled]="!isAvailable(book, n)"
-              [attr.aria-label]="book.name_en + ' chapter ' + n"
-              (click)="choose(book, n)"
-            >
-              {{ n }}
-            </button>
+            <div role="listitem" class="cell">
+              <button
+                type="button"
+                class="chapter"
+                [class.current]="book.code === current()?.book && n === current()?.chapter"
+                [attr.aria-current]="
+                  book.code === current()?.book && n === current()?.chapter ? 'true' : null
+                "
+                [disabled]="!isAvailable(book, n)"
+                [attr.aria-label]="book.name_te + ' ' + n"
+                (click)="choose(book, n)"
+              >
+                {{ n }}
+              </button>
+            </div>
           }
         </div>
       } @else if (loading()) {
-        <div class="center"><ion-spinner /></div>
+        <div class="center" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="visually-hidden">లోడ్ అవుతోంది · Loading</span>
+        </div>
       } @else if (loadError()) {
         <div class="center">
-          <p>{{ loadError() }}</p>
-          <ion-button fill="outline" (click)="reload()">Retry</ion-button>
+          <p><strong lang="te">పుస్తకాలు లోడ్ కాలేదు</strong><br />{{ loadError() }}</p>
+          <ion-button class="primary-action" (click)="reload()">
+            <span lang="te">మళ్ళీ ప్రయత్నించండి</span>&nbsp;·&nbsp;Try again
+          </ion-button>
         </div>
       } @else {
-        <ion-list lines="full">
-          @for (book of filteredBooks(); track book.code) {
-            <ion-item
-              button
-              detail="false"
-              (click)="openBook(book)"
-              [class.current]="book.code === current()?.book"
-            >
-              <ion-label>
-                <h2 class="te">{{ book.name_te }}</h2>
-                <p>{{ book.name_en }}</p>
-              </ion-label>
-              <ion-note slot="end">
-                @if (book.available_chapters.length) {
-                  <span class="badge"
-                    >{{ book.available_chapters.length }}/{{ book.chapter_count }}</span
+        @for (group of groups(); track group.family.id) {
+          <section class="family">
+            <h3 class="family-head">
+              <span
+                class="mark"
+                [style.background]="'var(--sl-fam-' + group.family.id + ')'"
+                aria-hidden="true"
+              ></span>
+              <span lang="te">{{ group.family.te }}</span>
+              <small lang="en">{{ group.family.en }}</small>
+            </h3>
+            <ul class="books">
+              @for (book of group.books; track book.code) {
+                <li>
+                  <button
+                    type="button"
+                    class="book"
+                    [class.current]="book.code === current()?.book"
+                    [attr.aria-current]="book.code === current()?.book ? 'true' : null"
+                    (click)="openBook(book)"
                   >
-                } @else {
-                  {{ book.chapter_count }}
-                }
-              </ion-note>
-            </ion-item>
-          } @empty {
-            <p class="hint">No books match “{{ query() }}”.</p>
-          }
-        </ion-list>
+                    <span class="names">
+                      <strong lang="te">{{ book.name_te }}</strong>
+                      <small lang="en">{{ book.name_en }}</small>
+                    </span>
+                    <span class="count">
+                      @if (book.code === current()?.book) {
+                        <span class="now">ఇప్పుడు</span>
+                      }
+                      @if (
+                        book.available_chapters.length &&
+                        book.available_chapters.length < book.chapter_count
+                      ) {
+                        {{ book.available_chapters.length }} / {{ book.chapter_count }}
+                      } @else {
+                        {{ book.chapter_count }}
+                      }
+                      అధ్యాయాలు
+                    </span>
+                    <sl-icon name="chevron-right" />
+                  </button>
+                </li>
+              }
+            </ul>
+          </section>
+        } @empty {
+          <div class="center">
+            <p>
+              <strong lang="te">ఏ పుస్తకమూ సరిపోలలేదు</strong><br />
+              <span lang="en">No books match “{{ query() }}”.</span>
+            </p>
+          </div>
+        }
       }
     </ion-content>
   `,
   styles: `
-    .hint {
-      padding: 12px 16px 0;
-      color: var(--ion-color-medium);
-      font-size: 14px;
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-top: 8px;
     }
+    .sheet-title {
+      flex: 1;
+      min-width: 0;
+      margin: 0;
+      padding-left: 8px;
+      font-size: var(--sl-text-2xl);
+      font-weight: 700;
+      line-height: 1.5;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sheet-title .en {
+      margin-left: 8px;
+      font-size: var(--sl-text-md);
+      font-weight: 400;
+      color: var(--ion-color-medium);
+    }
+    .back + .sheet-title {
+      padding-left: 0;
+    }
+    .icon-btn {
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      width: var(--sl-target);
+      height: var(--sl-target);
+      border: 0;
+      background: none;
+      color: var(--sl-ink);
+      transition: transform var(--sl-dur-1) var(--sl-ease-out);
+    }
+    .icon-btn:active {
+      transform: scale(0.95);
+    }
+    .icon-btn sl-icon {
+      font-size: 22px;
+    }
+    .filters {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 4px var(--sl-gutter) 16px;
+      background: var(--ion-background-color);
+      box-shadow: inset 0 -1px 0 var(--sl-rule);
+    }
+    ion-searchbar.search {
+      --box-shadow: none;
+      padding: 0;
+    }
+
     .center {
       display: flex;
       flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 40px var(--sl-gutter);
+      line-height: 1.6;
+    }
+    .center p {
+      margin: 0;
+      color: var(--ion-color-medium);
+    }
+    .center strong {
+      color: var(--sl-ink);
+    }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid var(--sl-rule);
+      border-top-color: var(--sl-ink);
+      animation: sl-spin 0.7s linear infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .spinner {
+        animation: sl-pulse 1.2s ease-in-out infinite;
+      }
+    }
+
+    /* ---- Families: a heavy rule, a square colour mark, then the books ------------------------ */
+    .family {
+      padding: 0 var(--sl-gutter);
+    }
+    .family-head {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin: 28px 0 0;
+      padding: 10px 0 8px;
+      border-top: 2px solid var(--sl-ink);
+      font-size: var(--sl-text-md);
+      font-weight: 700;
+      line-height: 1.5;
+    }
+    .family-head small {
+      font-size: var(--sl-text-sm);
+      font-weight: 400;
+      color: var(--ion-color-medium);
+    }
+    .mark {
+      flex-shrink: 0;
+      width: 10px;
+      height: 10px;
+    }
+    .books {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .book {
+      display: flex;
       align-items: center;
       gap: 12px;
-      padding: 48px 16px;
-      text-align: center;
+      width: calc(100% + 2 * var(--sl-gutter));
+      min-height: 64px;
+      margin: 0 calc(var(--sl-gutter) * -1);
+      padding: 8px var(--sl-gutter);
+      border: 0;
+      border-top: 1px solid var(--sl-rule);
+      background: none;
+      color: var(--sl-ink);
+      font: inherit;
+      text-align: left;
+      transition: background-color var(--sl-dur-2) ease;
     }
-    h2.te {
+    .book:active,
+    .book.current {
+      background: var(--sl-tint);
+    }
+    .names {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-width: 0;
+    }
+    .names strong {
+      font-size: var(--sl-text-lg);
+      font-weight: 700;
+      line-height: 1.5;
+    }
+    .names small {
+      font-size: var(--sl-text-sm);
+      color: var(--ion-color-medium);
+      line-height: 1.4;
+    }
+    .count {
+      flex-shrink: 0;
+      font-size: var(--sl-text-sm);
+      color: var(--ion-color-medium);
+    }
+    .now {
+      margin-right: 8px;
+      color: var(--sl-red);
+      font-weight: 700;
+    }
+    .book sl-icon {
+      flex-shrink: 0;
       font-size: 18px;
-      font-weight: 600;
+      color: var(--ion-color-medium);
     }
-    ion-item.current h2 {
-      color: var(--ion-color-primary);
+    @media (hover: hover) and (pointer: fine) {
+      .book:hover {
+        background: var(--sl-tint);
+      }
     }
-    .badge {
-      color: var(--ion-color-primary);
-      font-weight: 600;
+
+    /* ---- Chapters: a ruled grid ------------------------------------------------------------------ */
+    .book-hero {
+      padding: 4px var(--sl-gutter) 16px;
+    }
+    .book-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      font-size: var(--sl-text-md);
+      line-height: 1.6;
+    }
+    .book-line span:not(.mark) + span::before {
+      content: '· ';
+      color: var(--ion-color-medium);
+    }
+    .book-note {
+      display: flex;
+      flex-direction: column;
+      margin: 6px 0 0;
+      font-size: var(--sl-text-sm);
+      line-height: 1.5;
+      color: var(--ion-color-medium);
     }
     .chapter-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
-      gap: 10px;
-      padding: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+      gap: 1px;
+      margin: 0 var(--sl-gutter) 32px;
+      border: 1px solid var(--sl-rule);
+      background: var(--sl-rule);
+    }
+    .cell {
+      display: grid;
+      background: var(--ion-background-color);
     }
     .chapter {
       aspect-ratio: 1;
-      border-radius: 12px;
+      min-height: var(--sl-target);
+      border: 0;
+      background: var(--ion-background-color);
+      color: var(--sl-ink);
       font: inherit;
-      font-size: 17px;
-      border: 1px solid var(--ion-border-color);
-      background: transparent;
-      color: var(--ion-color-medium);
-      opacity: 0.55;
+      font-size: var(--sl-text-lg);
+      font-weight: 700;
+      transition: background-color var(--sl-dur-2) ease;
     }
-    .chapter.available {
-      opacity: 1;
-      color: var(--ion-text-color);
-      background: var(--ion-card-background);
-      font-weight: 600;
+    .chapter:active:not(:disabled) {
+      background: var(--sl-tint);
+    }
+    .chapter:disabled {
+      color: var(--sl-disabled);
+      font-weight: 400;
     }
     .chapter.current {
-      border: 2px solid var(--ion-color-primary);
-      color: var(--ion-color-primary);
+      background: var(--sl-ink);
+      color: var(--sl-paper);
     }
-    .chapter:not(:disabled):active {
-      transform: scale(0.96);
+    @media (hover: hover) and (pointer: fine) {
+      .chapter:hover:not(:disabled):not(.current) {
+        background: var(--sl-tint);
+      }
     }
   `,
 })
@@ -244,6 +462,14 @@ export class BookChapterPickerComponent implements OnInit {
     }
     return books.filter((b) => b.testament === this.testament());
   });
+
+  /** Books grouped by family (transit lines), in canonical order. */
+  readonly groups = computed(() =>
+    FAMILIES.map((family) => ({
+      family,
+      books: this.filteredBooks().filter((b) => familyOf(b.code, b.testament) === family.id),
+    })).filter((g) => g.books.length),
+  );
 
   readonly chapterNumbers = computed(() => {
     const book = this.selectedBook();
@@ -283,6 +509,10 @@ export class BookChapterPickerComponent implements OnInit {
     this.selectedBook.set(book);
   }
 
+  famVar(book: Book): string {
+    return 'var(--sl-fam-' + familyOf(book.code, book.testament) + ')';
+  }
+
   isAvailable(book: Book, chapter: number): boolean {
     return book.available_chapters.includes(chapter);
   }
@@ -295,5 +525,3 @@ export class BookChapterPickerComponent implements OnInit {
     void this.modalCtrl.dismiss(null, 'cancel');
   }
 }
-
-addIcons({ chevronBack, close });

@@ -1,0 +1,119 @@
+{
+  "title": "Pick a look for Speak Lord",
+  "question": "Three ways to make Speak Lord feel alive, with gradients and motion as you asked. Pick one, add a note, or ask for another hand.",
+  "options": [
+    {
+      "id": "assigned",
+      "kind": "assigned",
+      "label": "Night convention",
+      "kicker": "THE ROLL",
+      "lineage": "Telugu gospel convention nights: stage-light washes in a dark sky, loudspeakers carrying the Word across the village",
+      "thesis": "Like the stage lights at a night gospel meeting: deep indigo sky, warm glowing washes that swell when the Word is spoken.",
+      "palette": ["#0f1024", "#1c1b3a", "#ffb547", "#ff6b8b", "#8b7bff", "#f6f1ff"],
+      "materials": ["stage-light haze gradients", "soft glow", "fluid spring motion"],
+      "viewport": "Shell first: header with the chapter name and a glowing mic orb; the chapter reads on an indigo night ground. The playing verse is lit by a soft amber-to-rose stage-light wash that slides verse to verse; the player at the bottom carries a living gradient aura that breathes with the audio. Tapping the mic raises a sheet where the wash swells with your voice. Light mode is the same world at dawn: pale lilac haze with the same warm washes.",
+      "risk": "Glows can turn into neon cliché if they are scattered; they must be reserved for 'now' (the playing verse, the live mic) and nowhere else.",
+      "raised": [
+        { "from": "wayfinding-cartography-signage-midnight-transit-diagram", "raise": "Book families get their own line colours like a transit map (Law, History, Poetry, Prophets, Gospels, Letters, Revelation), used in the book picker so a listener finds Psalms or John by colour before reading." },
+        { "from": "notation-diagram-systems-star-atlas", "raise": "One warm stage-amber is reserved strictly for 'now': the verse being spoken and the live mic. Nothing decorative may use it." },
+        { "from": "operate-c-emission-line-rail", "raise": "Playing, paused, loading and error differ by shape and motion, not only colour, so low-vision listeners can tell them apart." },
+        { "from": "brand-identity-canon-saville-catalog-sleeve", "raise": "When the voice sheet finds a passage, the verse reference owns the whole sheet: one large line, nothing competing." }
+      ]
+    },
+    {
+      "id": "model-pick",
+      "kind": "pick",
+      "label": "Gilt Bible",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "the black leatherette Telugu Bible (BSI) with gilt edges and a red ribbon",
+      "thesis": "Like holding the family Telugu Bible: soft black cover, gold edges catching the light, a red ribbon marking your place.",
+      "palette": ["#141210", "#2a2520", "#d8b36a", "#a8262d", "#f5ecd9"],
+      "materials": ["gilt-edge gradients", "leather-grain darkness", "ribbon red marker"],
+      "viewport": "Same shell; the playing verse gets a gold-leaf gradient edge glow and a red ribbon slides to it; the mic is a gilt ring that brightens with your voice.",
+      "risk": "Familiar: this is where most Bible apps land, and gold gradients can look cheap if overused."
+    },
+    {
+      "id": "challenger-transit",
+      "kind": "challenger",
+      "catalogId": "wayfinding-cartography-signage-midnight-transit-diagram",
+      "label": "Transit map",
+      "verdict": "declined",
+      "lineage": "metro diagrams",
+      "palette": ["#14204a", "#e8423a", "#2f6fe0", "#f2b233", "#2fa35b"],
+      "materials": ["enamel", "coloured lines"],
+      "case": "Fuses poorly: listeners don't navigate scripture as a network.",
+      "kept": "Book families colour-coded like metro lines in the picker."
+    },
+    {
+      "id": "challenger-star-atlas",
+      "kind": "challenger",
+      "catalogId": "notation-diagram-systems-star-atlas",
+      "label": "Star atlas",
+      "verdict": "declined",
+      "lineage": "celestial charts",
+      "palette": ["#0d1633", "#f3f1ea", "#d0493a"],
+      "materials": ["inked dots", "night-vision red"],
+      "case": "Fuses poorly: no tie to the listener's world; good night discipline.",
+      "kept": "One warm colour reserved strictly for 'now'."
+    },
+    {
+      "id": "challenger-emission",
+      "kind": "challenger",
+      "catalogId": "operate-c-emission-line-rail",
+      "label": "Spectrum rail",
+      "verdict": "declined",
+      "lineage": "spectrograms",
+      "palette": ["#2b2b2e", "#e8e2d4", "#f2c230"],
+      "materials": ["hairlines", "charcoal continuum"],
+      "case": "Fuses poorly: too technical for elderly listeners.",
+      "kept": "States carried by shape and motion, not hue alone."
+    },
+    {
+      "id": "challenger-saville",
+      "kind": "challenger",
+      "catalogId": "brand-identity-canon-saville-catalog-sleeve",
+      "label": "Record sleeve",
+      "verdict": "declined",
+      "lineage": "factory records sleeves",
+      "palette": ["#0b0b0b", "#ffffff"],
+      "materials": ["matte black", "white line plot"],
+      "case": "Fuses poorly: coded labels fight 'reachable by anyone'.",
+      "kept": "The found passage owns the whole sheet."
+    },
+    {
+      "id": "challenger-rail",
+      "kind": "challenger",
+      "catalogId": "rw-centre-rail-reference-setting",
+      "label": "Reference page",
+      "verdict": "declined",
+      "lineage": "scholarly editions",
+      "palette": ["#1a1a1a", "#efe8da", "#c0392b"],
+      "materials": ["ruled hairlines"],
+      "case": "Fuses poorly: a scholar's page, not a listener's.",
+      "kept": "Hairlines drawn at one device pixel."
+    },
+    {
+      "id": "challenger-doujin",
+      "kind": "challenger",
+      "catalogId": "pop-culture-shelf-doujin-event-catalog",
+      "label": "Event catalog",
+      "verdict": "declined",
+      "lineage": "convention catalogs",
+      "palette": ["#1b1b1b", "#e9e6df"],
+      "materials": ["newsprint", "thumbnails"],
+      "case": "Fuses poorly: no imagery to pack, and density hurts elderly users.",
+      "kept": "Nothing beyond what the others gave."
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "canon": true,
+  "canonCard": {
+    "kind": "canon",
+    "label": "The usual",
+    "thesis": "The standard AI-assistant look: dark surfaces, a blue-violet-pink gradient glow, a pill-shaped prompt bar.",
+    "palette": ["#0e0f13", "#1b1d24", "#4f7cff", "#a46bff", "#ff6fa8", "#eef0f6"],
+    "materials": ["multi-hue gradient glow", "frosted panels", "pill controls"],
+    "viewport": "Dark shell, gradient-rimmed mic pill at the bottom, verses on a near-black ground, a shimmering gradient on the active verse.",
+    "risk": "Looks like every AI app; nothing says Telugu, Bible or listening."
+  }
+}

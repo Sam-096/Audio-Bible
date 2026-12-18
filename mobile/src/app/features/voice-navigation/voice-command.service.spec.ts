@@ -83,7 +83,7 @@ describe('VoiceCommandService', () => {
       4,
     );
     expect(outcome.ok).toBe(true);
-    expect(outcome.message).toContain('23:4');
+    expect(outcome.label).toContain('23:4');
   });
 
   it('navigates but does not play when the chapter text is missing', async () => {

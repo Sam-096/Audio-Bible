@@ -146,6 +146,36 @@ def test_sarvam_stt_request_shape(monkeypatch) -> None:
         assert part in body
 
 
+def test_sarvam_stt_strips_codec_params_without_ffmpeg(monkeypatch) -> None:
+    """Vercel has no ffmpeg: the raw upload goes through, and Sarvam rejects 'audio/webm;codecs=opus'."""
+    monkeypatch.setattr(sarvam_stt, "to_wav_16k", lambda audio: None)
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = request.content
+        return httpx.Response(200, json={"transcript": "John 3 16", "language_code": "en-IN"})
+
+    stt = SarvamSpeechToText(Settings(sarvam_api_key="k"), client=httpx.Client(transport=httpx.MockTransport(handler)))
+    stt.transcribe(b"opus", "request.webm", "audio/webm;codecs=opus")
+    assert b"Content-Type: audio/webm\r\n" in captured["body"]
+    assert b"codecs" not in captured["body"]
+
+
+@pytest.mark.parametrize(
+    ("content_type", "filename", "expected"),
+    [
+        ("audio/webm;codecs=opus", "request.webm", "audio/webm"),
+        ("audio/mp4; codecs=mp4a.40.2", "request.m4a", "audio/mp4"),
+        ("audio/x-m4a", "a.m4a", "audio/mp4"),
+        ("", "request.ogg", "audio/ogg"),
+        ("application/octet-stream", "request.m4a", "audio/mp4"),
+        (None, "noext", "application/octet-stream"),
+    ],
+)
+def test_normalize_content_type(content_type, filename, expected) -> None:
+    assert sarvam_stt.normalize_content_type(content_type, filename) == expected
+
+
 def test_sarvam_stt_http_error(monkeypatch) -> None:
     monkeypatch.setattr(sarvam_stt, "to_wav_16k", lambda audio: None)
     transport = httpx.MockTransport(

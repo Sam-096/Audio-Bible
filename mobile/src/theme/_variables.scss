@@ -1,60 +1,126 @@
-// Calm, high-contrast reading palette. Light = warm paper; dark = deep ink (not pure black, to
-// reduce halation around Telugu glyphs). Body text contrast is > 12:1 in both modes.
+// Speak Lord · Swiss design tokens.
+//
+// Reference: Swiss public-service web (Swissgrid, ETH Zürich, Switzerland Travel Centre). Black ink
+// on white, one red, hairline rules, a strict left edge, large numerals. No gradients, no glows, no
+// glass. Red is reserved for "now": the verse being spoken and the live microphone. Book families
+// keep small square colour marks in the picker; nothing else carries colour.
+//
+// Contrast, measured: body 18.9:1 day / 17.4:1 night; secondary text 7.5:1 day / 8.0:1 night;
+// red on its tint 5.5:1 day / 5.6:1 night; white on red 6.0:1.
 
 :root {
+  /* ---- Type ------------------------------------------------------------------------------ */
   --ion-font-family: 'Noto Sans Telugu', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --sl-text-xs: 13px;
+  --sl-text-sm: 14px;
+  --sl-text-md: 16px;
+  --sl-text-lg: 18px;
+  --sl-text-xl: 20px; /* verse body at scale 1 */
+  --sl-text-2xl: 24px;
+  --sl-text-3xl: 28px;
+  --sl-text-display: 80px; /* the chapter numeral */
+  --sl-leading-telugu: 1.9; /* vowel signs and conjuncts need room above and below */
+  /* Interface text grows at half the verse rate, so controls stay readable at large sizes. */
+  --sl-ui-scale: calc(1 + (var(--verse-font-scale, 1) - 1) * 0.5);
 
-  --ion-background-color: #fbf8f2;
-  --ion-background-color-rgb: 251, 248, 242;
-  --ion-text-color: #1c1a17;
-  --ion-text-color-rgb: 28, 26, 23;
-  --ion-toolbar-background: #f4efe4;
+  /* ---- Grid and shape -------------------------------------------------------------------- */
+  --sl-gutter: 20px;
+  --sl-measure: 640px;
+  --sl-radius: 4px; /* controls, fields, tiles */
+  --sl-radius-sheet: 12px;
+  --sl-target: 48px;
+
+  /* ---- Motion: crisp, no overshoot -------------------------------------------------------- */
+  --sl-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --sl-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --sl-dur-1: 120ms; /* press feedback */
+  --sl-dur-2: 200ms; /* colour and state changes */
+  --sl-dur-3: 280ms; /* the now-band moving between verses, content swaps */
+
+  /* ---- Day ------------------------------------------------------------------------------- */
+  --ion-background-color: #ffffff;
+  --ion-background-color-rgb: 255, 255, 255;
+  --ion-text-color: #111111;
+  --ion-text-color-rgb: 17, 17, 17;
+  --ion-toolbar-background: #ffffff;
   --ion-item-background: transparent;
   --ion-card-background: #ffffff;
-  --ion-border-color: #e3dccd;
+  --ion-border-color: #d9d9d9;
 
-  --ion-color-primary: #2f4f7a;
-  --ion-color-primary-rgb: 47, 79, 122;
+  /* Controls are ink. */
+  --ion-color-primary: #111111;
+  --ion-color-primary-rgb: 17, 17, 17;
   --ion-color-primary-contrast: #ffffff;
   --ion-color-primary-contrast-rgb: 255, 255, 255;
-  --ion-color-primary-shade: #29456b;
-  --ion-color-primary-tint: #446187;
+  --ion-color-primary-shade: #000000;
+  --ion-color-primary-tint: #292929;
 
-  --ion-color-medium: #6b665c;
-  --ion-color-medium-rgb: 107, 102, 92;
+  --ion-color-medium: #555555;
+  --ion-color-medium-rgb: 85, 85, 85;
+  --ion-color-danger: #c8001e;
+  --ion-color-danger-rgb: 200, 0, 30;
+  --ion-color-success: #1f7a3d;
 
-  // App tokens
-  --sl-verse-number: #8a6d3b;
-  --sl-active-bg: rgba(47, 79, 122, 0.09);
-  --sl-active-border: #2f4f7a;
-  --sl-player-bg: #ffffff;
-  --sl-player-shadow: 0 -4px 18px rgba(28, 26, 23, 0.08);
+  --sl-ink: #111111;
+  --sl-paper: #ffffff;
+  --sl-tint: #f4f4f4; /* pressed rows, fields, the now-band */
+  --sl-rule: #d9d9d9; /* hairline rules */
+  --sl-disabled: #b3b3b3;
+  --sl-red: #c8001e; /* "now" */
+  --sl-red-contrast: #ffffff;
+
+  /* Book families: square marks only (>= 3:1 on white). */
+  --sl-fam-law: #c2410c;
+  --sl-fam-history: #a16207;
+  --sl-fam-poetry: #be185d;
+  --sl-fam-prophets: #6d28d9;
+  --sl-fam-gospels: #047857;
+  --sl-fam-acts: #4d7c0f;
+  --sl-fam-letters: #1d4ed8;
+  --sl-fam-revelation: #a21caf;
+
   --verse-font-scale: 1;
+  color-scheme: light;
 }
 
 :root.ion-palette-dark {
-  --ion-background-color: #121416;
-  --ion-background-color-rgb: 18, 20, 22;
-  --ion-text-color: #ece7dd;
-  --ion-text-color-rgb: 236, 231, 221;
-  --ion-toolbar-background: #1a1d20;
-  --ion-item-background: transparent;
-  --ion-card-background: #1c1f23;
-  --ion-border-color: #2c3036;
+  color-scheme: dark;
+  /* ---- Night ------------------------------------------------------------------------------ */
+  --ion-background-color: #0d0d0d;
+  --ion-background-color-rgb: 13, 13, 13;
+  --ion-text-color: #f2f2f2;
+  --ion-text-color-rgb: 242, 242, 242;
+  --ion-toolbar-background: #0d0d0d;
+  --ion-card-background: #0d0d0d;
+  --ion-border-color: #333333;
 
-  --ion-color-primary: #9db8e0;
-  --ion-color-primary-rgb: 157, 184, 224;
-  --ion-color-primary-contrast: #10151c;
-  --ion-color-primary-contrast-rgb: 16, 21, 28;
-  --ion-color-primary-shade: #8aa2c5;
-  --ion-color-primary-tint: #a7bfe3;
+  --ion-color-primary: #f2f2f2;
+  --ion-color-primary-rgb: 242, 242, 242;
+  --ion-color-primary-contrast: #0d0d0d;
+  --ion-color-primary-contrast-rgb: 13, 13, 13;
+  --ion-color-primary-shade: #ffffff;
+  --ion-color-primary-tint: #d9d9d9;
 
-  --ion-color-medium: #a39e94;
-  --ion-color-medium-rgb: 163, 158, 148;
+  --ion-color-medium: #a6a6a6;
+  --ion-color-medium-rgb: 166, 166, 166;
+  --ion-color-danger: #ff5c5c;
+  --ion-color-danger-rgb: 255, 92, 92;
+  --ion-color-success: #5cc98a;
 
-  --sl-verse-number: #d4b36f;
-  --sl-active-bg: rgba(157, 184, 224, 0.13);
-  --sl-active-border: #9db8e0;
-  --sl-player-bg: #1a1d20;
-  --sl-player-shadow: 0 -4px 18px rgba(0, 0, 0, 0.45);
+  --sl-ink: #f2f2f2;
+  --sl-paper: #0d0d0d;
+  --sl-tint: #1c1c1c;
+  --sl-rule: #333333;
+  --sl-disabled: #555555;
+  --sl-red: #ff5c5c;
+  --sl-red-contrast: #0d0d0d;
+
+  --sl-fam-law: #fb923c;
+  --sl-fam-history: #facc15;
+  --sl-fam-poetry: #f472b6;
+  --sl-fam-prophets: #a78bfa;
+  --sl-fam-gospels: #34d399;
+  --sl-fam-acts: #a3e635;
+  --sl-fam-letters: #60a5fa;
+  --sl-fam-revelation: #e879f9;
 }

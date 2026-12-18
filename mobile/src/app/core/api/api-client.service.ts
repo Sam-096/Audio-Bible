@@ -12,6 +12,8 @@ export class ApiError extends Error {
     readonly kind: ApiErrorKind,
     message: string,
     readonly status = 0,
+    /** Server error code from the JSON envelope, e.g. "speech_service_error". */
+    readonly code = '',
   ) {
     super(message);
     this.name = 'ApiError';
@@ -69,25 +71,34 @@ export class ApiClient {
 export function toApiError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
   if (err instanceof Error && err.name === 'TimeoutError') {
-    return new ApiError('timeout', 'The server took too long to respond.');
+    return new ApiError('timeout', 'The connection is slow. Try again in a moment.');
   }
   if (err instanceof HttpErrorResponse) {
     if (err.status === 0) {
-      return new ApiError(
-        'offline',
-        'Cannot reach the server. Check Wi-Fi and the server address in Settings.',
-      );
+      return new ApiError('offline', 'No internet connection. Saved chapters still open.');
     }
     const envelope = (err.error as { error?: { code?: string; message?: string } } | null)?.error;
     const serverMessage = envelope?.message;
+    const code = envelope?.code ?? '';
     // Speech-service failures carry a user-actionable message (not configured, quota...).
     if (envelope?.code?.startsWith('speech_') && serverMessage) {
-      return new ApiError('server', serverMessage, err.status);
+      return new ApiError('server', serverMessage, err.status, code);
     }
-    if (err.status === 404) return new ApiError('not_found', serverMessage ?? 'Not found.', 404);
+    if (err.status === 404)
+      return new ApiError('not_found', serverMessage ?? 'Not found.', 404, code);
     if (err.status >= 500)
-      return new ApiError('server', 'The server had a problem. Try again shortly.', err.status);
-    return new ApiError('client', serverMessage ?? `Request failed (${err.status}).`, err.status);
+      return new ApiError(
+        'server',
+        'Something went wrong on our side. Try again shortly.',
+        err.status,
+        code,
+      );
+    return new ApiError(
+      'client',
+      serverMessage ?? `Request failed (${err.status}).`,
+      err.status,
+      code,
+    );
   }
   return new ApiError('client', err instanceof Error ? err.message : 'Unexpected error.');
 }

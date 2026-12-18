@@ -19,7 +19,187 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Book/chapter picker & settings open as rounded sheets */
+ion-content {
+  --background: var(--ion-background-color);
+}
+ion-header ion-toolbar {
+  --background: var(--ion-background-color);
+  --border-width: 0;
+  --min-height: 56px;
+  --padding-start: 12px;
+  --padding-end: 8px;
+}
+
+/* ---- Browser surfaces, themed from the palette ---------------------------------------------- */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+::selection {
+  background: rgba(var(--ion-text-color-rgb), 0.16);
+}
+html {
+  caret-color: var(--sl-red);
+  accent-color: var(--sl-ink);
+  font-variant-numeric: tabular-nums;
+}
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:disabled {
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--sl-ink);
+  outline-offset: 2px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Sheets: paper, one hairline, no shadow ---------------------------------------------------- */
 ion-modal.sheet-modal {
-  --border-radius: 20px;
+  --border-radius: var(--sl-radius-sheet);
+  --background: var(--ion-background-color);
+  --backdrop-opacity: 0.4;
+  --box-shadow: none;
+}
+ion-modal.sheet-modal ion-content {
+  --background: var(--ion-background-color);
+}
+ion-modal.sheet-modal::part(handle) {
+  width: 40px;
+  height: 4px;
+  margin-top: 8px;
+  background: var(--sl-rule);
+}
+ion-modal.auto-sheet {
+  --height: auto;
+}
+ion-modal.auto-sheet .ion-page {
+  position: relative;
+  display: block;
+  contain: content;
+}
+
+/* ---- Ionic controls in Swiss vocabulary: ink, rectangles, rules ------------------------------- */
+ion-button {
+  --border-radius: var(--sl-radius);
+  --box-shadow: none;
+  --padding-start: 20px;
+  --padding-end: 20px;
+  min-height: var(--sl-target);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+}
+ion-button.primary-action {
+  --background: var(--sl-ink);
+  --background-activated: var(--sl-ink);
+  --color: var(--sl-paper);
+}
+ion-button.secondary-action {
+  --background: transparent;
+  --color: var(--sl-ink);
+  --border-color: var(--sl-ink);
+  --border-width: 1px;
+  --border-style: solid;
+}
+
+/* Segments: a ruled box; the chosen option is solid ink. */
+ion-segment {
+  --background: transparent;
+  border: 1px solid var(--sl-ink);
+  border-radius: var(--sl-radius);
+  padding: 0;
+  overflow: hidden;
+}
+ion-segment-button {
+  --border-radius: 0;
+  --indicator-color: transparent;
+  --indicator-box-shadow: none;
+  --background-checked: var(--sl-ink);
+  --background-focused: transparent;
+  --color: var(--sl-ink);
+  --color-checked: var(--sl-paper);
+  --padding-top: 0;
+  --padding-bottom: 0;
+  --margin-top: 0;
+  --margin-bottom: 0;
+  text-transform: none;
+  letter-spacing: 0;
+  min-height: var(--sl-target);
+  font-weight: 700;
+  font-size: var(--sl-text-md);
+}
+ion-segment-button.segment-button-checked {
+  background: var(--sl-ink);
+  color: var(--sl-paper);
+  transition: background-color var(--sl-dur-2) ease;
+}
+ion-segment-button + ion-segment-button {
+  border-left: 1px solid var(--sl-ink);
+}
+
+ion-toggle {
+  --track-background: var(--sl-rule);
+  --track-background-checked: var(--sl-ink);
+  --handle-background: #ffffff;
+  --handle-background-checked: var(--sl-paper);
+  --handle-box-shadow: none;
+}
+ion-range {
+  --bar-background: var(--sl-rule);
+  --bar-background-active: var(--sl-ink);
+  --bar-height: 2px;
+  --bar-border-radius: 0;
+  --knob-size: 24px;
+  --knob-background: var(--sl-ink);
+  --knob-box-shadow: none;
+  --height: var(--sl-target);
+}
+ion-searchbar {
+  --background: var(--sl-tint);
+  --border-radius: var(--sl-radius);
+  --box-shadow: none;
+  --icon-color: var(--ion-color-medium);
+  --placeholder-color: var(--ion-color-medium);
+  --placeholder-opacity: 1;
+  --clear-button-color: var(--ion-color-medium);
+  min-height: var(--sl-target);
+}
+ion-searchbar .searchbar-input-container {
+  min-height: var(--sl-target);
+}
+
+/* ---- Shared keyframes: loading indicators only --------------------------------------------------- */
+@keyframes sl-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes sl-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Reduced motion: no travel or spin; loading becomes a gentle opacity pulse (see components). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }

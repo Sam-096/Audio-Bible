@@ -46,6 +46,32 @@ class SpeechToText(Protocol):
     def transcribe(self, audio: bytes, filename: str, content_type: str) -> Transcription: ...
 
 
+# Sarvam matches the multipart part's Content-Type exactly, so "audio/webm;codecs=opus" (what
+# browsers' MediaRecorder reports) is rejected while "audio/webm" is fine. Strip parameters and
+# normalise aliases; fall back on the file extension when the client sent nothing useful.
+_MIME_ALIASES = {
+    "audio/x-m4a": "audio/mp4",
+    "audio/m4a": "audio/mp4",
+    "video/webm": "audio/webm",
+    "video/mp4": "audio/mp4",
+    "audio/opus": "audio/ogg",
+}
+_EXT_MIME = {
+    "webm": "audio/webm", "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/ogg",
+    "m4a": "audio/mp4", "mp4": "audio/mp4", "aac": "audio/aac", "mp3": "audio/mpeg",
+    "wav": "audio/wav", "flac": "audio/flac", "amr": "audio/amr",
+}  # fmt: skip
+
+
+def normalize_content_type(content_type: str | None, filename: str | None) -> str:
+    base = (content_type or "").split(";", 1)[0].strip().lower()
+    base = _MIME_ALIASES.get(base, base)
+    if not base or base == "application/octet-stream":
+        ext = (filename or "").rsplit(".", 1)[-1].lower() if "." in (filename or "") else ""
+        base = _EXT_MIME.get(ext, "application/octet-stream")
+    return base
+
+
 def to_wav_16k(audio: bytes) -> bytes | None:
     """Best-effort transcode to 16 kHz mono WAV (<= 29 s). None if ffmpeg is missing or fails."""
     ffmpeg = shutil.which("ffmpeg")
@@ -77,6 +103,8 @@ class SarvamSpeechToText:
         wav = to_wav_16k(audio)
         if wav is not None:
             audio, filename, content_type = wav, "request.wav", "audio/wav"
+        else:
+            content_type = normalize_content_type(content_type, filename)
         data = {"model": self.settings.sarvam_stt_model, "language_code": self.settings.sarvam_stt_language}
         if self.settings.sarvam_stt_model.startswith("saaras"):
             data["mode"] = "transcribe"  # native script, not translated to English

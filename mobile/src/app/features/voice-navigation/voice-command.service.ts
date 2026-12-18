@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 
-import { ApiClient } from '../../core/api/api-client.service';
+import { ApiClient, ApiError } from '../../core/api/api-client.service';
 import { VoiceNavigateResult } from '../../core/models/api.models';
 import { environment } from '../../../environments/environment';
 import { BibleRepository } from '../bible-reader/data/bible.repository';
@@ -20,8 +20,18 @@ const MIME_CANDIDATES = [
 
 export interface VoiceOutcome {
   ok: boolean;
+  /** Telugu, shown first. */
   message: string;
+  /** English gloss, shown second and smaller. */
+  gloss?: string;
   transcript?: string;
+  /** Resolved passage, e.g. "కీర్తనల గ్రంథము 23:4", when the server understood the request. */
+  label?: string;
+}
+
+/** Sarvam matches the upload's Content-Type exactly: send "audio/webm", not "audio/webm;codecs=opus". */
+export function baseMimeType(type: string): string {
+  return type.split(';', 1)[0].trim() || 'audio/webm';
 }
 
 /**
@@ -43,6 +53,8 @@ export class VoiceCommandService {
   /** Result of the last request (set by finish(), including auto-stop), for the UI to announce. */
   readonly outcome = signal<VoiceOutcome | null>(null);
   readonly isBusy = computed(() => this.state() !== 'idle');
+  /** Recording start time (ms epoch), for the listening sheet's countdown. */
+  readonly startedAt = signal<number | null>(null);
   readonly supported =
     typeof navigator !== 'undefined' &&
     !!navigator.mediaDevices?.getUserMedia &&
@@ -52,10 +64,31 @@ export class VoiceCommandService {
   private stream: MediaStream | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private finished: Promise<Blob> | null = null;
+  private audioCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private levelBuf: Uint8Array<ArrayBuffer> | null = null;
+
+  /**
+   * Current microphone loudness, 0..1 (RMS of the time-domain signal). Read on animation frames
+   * by the listening sheet's waveform; 0 when not recording or Web Audio is unavailable.
+   */
+  level(): number {
+    const a = this.analyser;
+    const buf = this.levelBuf;
+    if (!a || !buf) return 0;
+    a.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (const v of buf) {
+      const x = (v - 128) / 128;
+      sum += x * x;
+    }
+    return Math.min(1, Math.sqrt(sum / buf.length) * 3.2);
+  }
 
   /** Starts recording. Resolves once the mic is live. */
   async start(): Promise<void> {
     if (this.state() !== 'idle') return;
+    this.outcome.set(null);
     if (!this.supported) throw new Error('Voice input is not supported on this device.');
     // Don't record our own verse audio.
     if (this.player.isPlaying()) await this.player.toggle();
@@ -77,6 +110,8 @@ export class VoiceCommandService {
     });
     recorder.start();
     this.recorder = recorder;
+    this.attachAnalyser(this.stream);
+    this.startedAt.set(Date.now());
     this.state.set('recording');
     this.stopTimer = setTimeout(() => void this.finish(), MAX_RECORDING_MS);
   }
@@ -91,12 +126,13 @@ export class VoiceCommandService {
 
   private async process(): Promise<VoiceOutcome> {
     const blob = await this.stopRecording();
-    if (!blob) return { ok: false, message: 'Nothing was recorded.' };
+    if (!blob) return { ok: false, message: 'ఏమీ రికార్డ్ కాలేదు', gloss: 'Nothing was recorded.' };
     if (blob.size < 1_000) {
       this.state.set('idle');
       return {
         ok: false,
-        message: 'Too short. Hold on and say a book and chapter, e.g. “కీర్తనలు 23”.',
+        message: 'చాలా చిన్నది. పుస్తకం, అధ్యాయం చెప్పండి',
+        gloss: 'Too short. Say a book and chapter, e.g. “కీర్తనలు 23”.',
       };
     }
     this.state.set('processing');
@@ -104,7 +140,7 @@ export class VoiceCommandService {
       const result = await this.send(blob);
       return await this.open(result);
     } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : 'Voice search failed.' };
+      return voiceFailure(err);
     } finally {
       this.state.set('idle');
     }
@@ -118,7 +154,8 @@ export class VoiceCommandService {
   async send(blob: Blob): Promise<VoiceNavigateResult> {
     const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
     const form = new FormData();
-    form.append('file', blob, `request.${ext}`);
+    // Re-wrap so the multipart part carries a bare MIME type (no ;codecs=...).
+    form.append('file', new Blob([blob], { type: baseMimeType(blob.type) }), `request.${ext}`);
     if (environment.defaultVoice) form.append('voice', environment.defaultVoice);
     return this.api.postForm<VoiceNavigateResult>('/api/v1/voice/navigate', form);
   }
@@ -132,7 +169,9 @@ export class VoiceCommandService {
       return {
         ok: false,
         transcript: result.transcript,
-        message: `${label}: this chapter's text isn't on the server yet.`,
+        label,
+        message: 'ఈ అధ్యాయం ఇంకా అందుబాటులో లేదు',
+        gloss: "This chapter's text isn't available yet.",
       };
     }
     const { data: chapter } = await this.bible.loadChapter(ref.book_code, ref.chapter);
@@ -144,7 +183,13 @@ export class VoiceCommandService {
       },
       result.start_verse ?? undefined,
     );
-    return { ok: true, transcript: result.transcript, message: `▶ ${label}` };
+    return {
+      ok: true,
+      transcript: result.transcript,
+      label,
+      message: 'వినిపిస్తున్నాం',
+      gloss: 'Playing now',
+    };
   }
 
   private async stopRecording(): Promise<Blob | null> {
@@ -158,6 +203,62 @@ export class VoiceCommandService {
     const blob = finished ? await finished : null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    this.detachAnalyser();
+    this.startedAt.set(null);
     return blob;
   }
+
+  private attachAnalyser(stream: MediaStream): void {
+    const Ctx =
+      globalThis.AudioContext ??
+      (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      this.audioCtx = new Ctx();
+      const analyser = this.audioCtx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.6;
+      this.audioCtx.createMediaStreamSource(stream).connect(analyser);
+      this.analyser = analyser;
+      this.levelBuf = new Uint8Array(analyser.fftSize);
+    } catch {
+      this.detachAnalyser(); // waveform is cosmetic; recording still works
+    }
+  }
+
+  private detachAnalyser(): void {
+    void this.audioCtx?.close().catch(() => undefined);
+    this.audioCtx = null;
+    this.analyser = null;
+    this.levelBuf = null;
+  }
+}
+
+/**
+ * Listener-facing copy for a failed voice request. Raw service text (MIME types, status codes)
+ * goes to the console only; the one exception is the parser's "Heard X, but…" line, which tells
+ * the listener what was understood.
+ */
+export function voiceFailure(err: unknown): VoiceOutcome {
+  console.warn('[voice] request failed', err);
+  if (err instanceof ApiError) {
+    if (err.kind === 'offline' || err.kind === 'timeout') {
+      return { ok: false, message: 'ఇంటర్నెట్ కనెక్షన్ లేదు', gloss: 'No internet connection.' };
+    }
+    if (err.code === 'speech_not_configured') {
+      return {
+        ok: false,
+        message: 'వాయిస్ శోధన ఇప్పుడు అందుబాటులో లేదు',
+        gloss: "Voice search isn't available right now. Choose from the list instead.",
+      };
+    }
+    if (err.code === 'reference_not_recognized') {
+      return { ok: false, message: 'బైబిల్ వచనం గుర్తించలేదు', gloss: err.message };
+    }
+  }
+  return {
+    ok: false,
+    message: 'మాట అర్థం కాలేదు. మళ్ళీ చెప్పండి',
+    gloss: "Couldn't make that out. Please say it again.",
+  };
 }
