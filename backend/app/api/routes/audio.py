@@ -1,3 +1,4 @@
+import logging
 import re
 
 from fastapi import APIRouter, Header, Path, Query, Request, Response
@@ -5,10 +6,12 @@ from fastapi import APIRouter, Header, Path, Query, Request, Response
 from app.api.deps import AppSettings, AudioSvc, Storage
 from app.core.errors import NotFoundError
 from app.models import AudioStatus
-from app.schemas.audio import ChapterAudioOut, VerseAudioOut, VoiceOut
+from app.schemas.audio import ChapterAudioOut, ChapterFileOut, VerseAudioOut, VerseTimingOut, VoiceOut
+from app.services.chapter_audio import chapter_object_key, ensure_chapter_audio
 from app.services.storage import KEY_PREFIX, build_object_key
 from app.services.voices import available_voices
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["audio"])
 
 BookCode = Path(pattern=r"^[1-3]?[A-Za-z]{2,3}$", examples=["PSA"])
@@ -28,10 +31,13 @@ def list_voices(settings: AppSettings) -> list[VoiceOut]:
     ]
 
 
-_FILE_RE = re.compile(r"^(?P<verse>[1-9][0-9]{0,2})_(?P<voice>[a-z0-9][a-z0-9_-]{0,62})\.mp3$")
+_FILE_RE = re.compile(r"^(?P<verse>[1-9][0-9]{0,2}|chapter)_(?P<voice>[a-z0-9][a-z0-9_-]{0,62})\.mp3$")
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 # The URL carries the content hash (?v=), so a given URL always maps to the same bytes.
 _IMMUTABLE = "public, max-age=31536000, s-maxage=31536000, immutable"
+# Serverless responses are capped at 4.5 MB (Vercel), so long chapters are served in byte ranges:
+# a request for more (or for the whole file) gets at most this much, as a standard 206 partial.
+MAX_CHUNK_BYTES = 4_000_000
 
 
 def _public_origin(request: Request, settings) -> str:
@@ -42,17 +48,64 @@ def _public_origin(request: Request, settings) -> str:
     return f"{proto}://{host.split(',')[0].strip()}"
 
 
-def _proxied_url(request: Request, settings, object_key: str, text_hash: str) -> str:
-    # object_key is telugu-bible/{BOOK}/{chapter}/{verse}_{voice}.mp3 (see build_object_key).
+def _proxied_url(request: Request, settings, object_key: str, version: str) -> str:
+    # object_key is telugu-bible/{BOOK}/{chapter}/{verse|chapter}_{voice}.mp3.
     rest = object_key.removeprefix(f"{KEY_PREFIX}/")
     path = request.app.url_path_for("audio_file", object_path=rest)
-    return f"{_public_origin(request, settings)}{path}?v={text_hash[:16]}"
+    return f"{_public_origin(request, settings)}{path}?v={version[:16]}"
+
+
+def _chapter_file(
+    svc: AudioSvc, request: Request, book_code: str, chapter: int, voice_id: str, results
+) -> ChapterFileOut | None:
+    """The whole chapter as one recording. Any failure only drops it: verse files still play."""
+    try:
+        manifest = ensure_chapter_audio(
+            svc.storage,
+            book_code.upper(),
+            chapter,
+            voice_id,
+            [(r.verse, r.object_key, r.text_hash) for r in results],
+        )
+    except Exception:
+        logger.exception("Chapter audio unavailable for %s %d [%s]", book_code, chapter, voice_id)
+        return None
+    if manifest is None:
+        return None
+    key = chapter_object_key(book_code.upper(), chapter, voice_id)
+    url = (
+        _proxied_url(request, svc.settings, key, manifest.version)
+        if svc.settings.audio_proxy
+        else svc.storage.presigned_get_url(key)
+    )
+    return ChapterFileOut(
+        url=url,
+        cache_key=f"{key}#{manifest.version}",
+        size=manifest.size,
+        duration_ms=manifest.duration_ms,
+        verses=[VerseTimingOut(**v) for v in manifest.verses],
+    )
 
 
 def _to_out(
-    svc: AudioSvc, request: Request, book_code: str, chapter: int, voice_id: str, results
+    svc: AudioSvc,
+    request: Request,
+    book_code: str,
+    chapter: int,
+    voice_id: str,
+    results,
+    *,
+    expected_verses: int | None = None,
 ) -> ChapterAudioOut:
+    """``expected_verses``: the chapter's verse count, when ``results`` should cover it all."""
     proxy = bool(svc.settings.audio_proxy)
+    # Verses with no audio row at all are left out of ``results`` (batch-only mode), so "complete"
+    # must also check that every verse of the chapter is present.
+    complete = (
+        bool(results)
+        and all(r.status == AudioStatus.READY for r in results)
+        and (expected_verses is None or len(results) == expected_verses)
+    )
 
     def url_of(r) -> str | None:
         if not r.url:
@@ -63,7 +116,7 @@ def _to_out(
         book_code=book_code.upper(),
         chapter=chapter,
         voice_id=voice_id,
-        complete=bool(results) and all(r.status == AudioStatus.READY for r in results),
+        complete=complete,
         url_expires_in=svc.settings.presigned_url_ttl_seconds,
         verses=[
             VerseAudioOut(
@@ -75,6 +128,11 @@ def _to_out(
             )
             for r in results
         ],
+        chapter_file=(
+            _chapter_file(svc, request, book_code, chapter, voice_id, results)
+            if complete and expected_verses is not None
+            else None
+        ),
     )
 
 
@@ -89,39 +147,55 @@ def audio_file(
     object_path: str,
     range_header: str | None = Header(default=None, alias="range"),
 ) -> Response:
-    """One verse MP3, streamed from storage through the API's own domain.
+    """A verse or whole-chapter MP3, streamed from storage through the API's own domain.
 
     Listeners on networks that block the storage host can still play audio, and the CDN caches
     each response for a year (the URL's ``v`` query changes whenever the audio content does).
+    Single byte ranges are honoured (browser <audio> seeks with them); a response never carries
+    more than MAX_CHUNK_BYTES, so clients fetch long chapters in successive ranges.
     """
+    not_found = NotFoundError("Audio file not found", code="audio_not_found")
     parts = object_path.split("/")
     match = _FILE_RE.match(parts[-1]) if len(parts) == 3 else None
     if not match or not parts[1].isdigit():
-        raise NotFoundError("Audio file not found", code="audio_not_found")
+        raise not_found
+    book, chapter, voice = parts[0].upper(), int(parts[1]), match["voice"]
     try:
-        key = build_object_key(parts[0].upper(), int(parts[1]), int(match["verse"]), match["voice"])
+        # Validates book / chapter / voice for both kinds, so a key can never leave its prefix.
+        key = build_object_key(book, chapter, 1 if match["verse"] == "chapter" else int(match["verse"]), voice)
     except ValueError:
-        raise NotFoundError("Audio file not found", code="audio_not_found") from None
+        raise not_found from None
+    if match["verse"] == "chapter":
+        key = chapter_object_key(book, chapter, voice)
 
-    data = storage.get_bytes(key)
-    if not data:
-        raise NotFoundError("Audio file not found", code="audio_not_found")
+    m = _RANGE_RE.match(range_header.strip()) if range_header else None
+    ranged = bool(m and (m[1] or m[2]))
+    if ranged and not m[1]:  # suffix range: the last N bytes
+        size = storage.size_of(key)
+        if size is None:
+            raise not_found
+        start = max(0, size - int(m[2]))
+        end = size - 1
+    elif ranged:
+        start = int(m[1])
+        end = int(m[2]) if m[2] else start + MAX_CHUNK_BYTES - 1
+    else:
+        start, end = 0, MAX_CHUNK_BYTES - 1
+    end = min(end, start + MAX_CHUNK_BYTES - 1)
 
     headers = {"Cache-Control": _IMMUTABLE, "Accept-Ranges": "bytes"}
-    size = len(data)
-    # Single byte ranges, so browser <audio> (notably Safari) can seek. Anything else: full body.
-    m = _RANGE_RE.match(range_header.strip()) if range_header else None
-    if m and (m[1] or m[2]):
-        if m[1]:
-            start, end = int(m[1]), int(m[2]) if m[2] else size - 1
-        else:
-            start, end = max(0, size - int(m[2])), size - 1
-        end = min(end, size - 1)
-        if start > end or start >= size:
-            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"})
-        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-        return Response(data[start : end + 1], status_code=206, media_type="audio/mpeg", headers=headers)
-    return Response(data, media_type="audio/mpeg", headers=headers)
+    if end < start:
+        return Response(status_code=416, headers={**headers, "Content-Range": "bytes */*"})
+    got = storage.get_range(key, start, end)
+    if got is None:
+        raise not_found
+    data, size = got
+    if not data or start >= size:
+        return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"})
+    if not ranged and len(data) == size:
+        return Response(data, media_type="audio/mpeg", headers=headers)
+    headers["Content-Range"] = f"bytes {start}-{start + len(data) - 1}/{size}"
+    return Response(data, status_code=206, media_type="audio/mpeg", headers=headers)
 
 
 @router.get("/audio/{book_code}/{chapter}", response_model=ChapterAudioOut)
@@ -134,10 +208,14 @@ def chapter_audio(
     generate: bool = Query(default=True, description="Queue synthesis for missing or stale verses"),
     retry_failed: bool = Query(default=False),
 ) -> ChapterAudioOut:
-    """Playlist for a whole chapter. Poll until ``complete`` is true; ready verses carry presigned URLs."""
+    """Playlist for a whole chapter. Poll until ``complete`` is true.
+
+    Ready verses carry URLs; once every verse is ready, ``chapter`` is the whole chapter as one
+    recording with each verse's start time (built on first request, then stored).
+    """
     voice_id = voice or svc.settings.tts_default_voice
-    _, results = svc.chapter_audio(book_code, chapter, voice_id, generate=generate, retry_failed=retry_failed)
-    return _to_out(svc, request, book_code, chapter, voice_id, results)
+    found, results = svc.chapter_audio(book_code, chapter, voice_id, generate=generate, retry_failed=retry_failed)
+    return _to_out(svc, request, book_code, chapter, voice_id, results, expected_verses=len(found.verses))
 
 
 @router.get("/audio/{book_code}/{chapter}/{verse}", response_model=ChapterAudioOut)

@@ -41,6 +41,7 @@ def _sarvam(voice: Voice, settings: Settings) -> TTSEngine:
         temperature=settings.sarvam_temperature,
         url=settings.sarvam_api_url,
         timeout=settings.sarvam_timeout_seconds,
+        phrase_pauses=settings.sarvam_phrase_pauses,
     )
 
 

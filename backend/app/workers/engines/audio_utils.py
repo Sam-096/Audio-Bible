@@ -30,6 +30,21 @@ def _ffmpeg(args: list[str], data: bytes) -> bytes:
     return proc.stdout
 
 
+_TRIM_END = "areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse"
+_TRIM_BOTH = "silenceremove=start_periods=1:start_threshold=-50dB," + _TRIM_END
+
+
+def _to_pcm(audio: bytes, trim: str) -> bytes:
+    return _ffmpeg(
+        ["-i", "pipe:0", "-af", trim, "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"],
+        audio,
+    )
+
+
+def silence_pcm(ms: int) -> bytes:
+    return bytes(round(SAMPLE_RATE * ms / 1000) * _BYTES_PER_SAMPLE)
+
+
 def encode_mp3(audio: bytes) -> tuple[bytes, int]:
     """Transcode any ffmpeg-readable audio to mono MP3, trimming trailing silence.
 
@@ -37,14 +52,20 @@ def encode_mp3(audio: bytes) -> tuple[bytes, int]:
     pipe has no reliable duration metadata), then encodes that PCM to MP3.
     Returns ``(mp3_bytes, duration_ms)``.
     """
-    pcm = _ffmpeg(
-        [
-            "-i", "pipe:0",
-            "-af", "areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse",
-            "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1",
-        ],
-        audio,
-    )  # fmt: skip
+    return _pcm_to_mp3(_to_pcm(audio, _TRIM_END))
+
+
+def encode_phrases(parts: list[tuple[bytes, int]]) -> tuple[bytes, int]:
+    """Join separately synthesised phrases into one MP3: ``(audio, pause_ms_after)`` each.
+
+    Each phrase's own leading/trailing silence is trimmed so the pauses are exactly what the
+    punctuation asks for, not whatever the TTS model happened to leave.
+    """
+    pcm = b"".join(_to_pcm(audio, _TRIM_BOTH) + silence_pcm(pause) for audio, pause in parts)
+    return _pcm_to_mp3(pcm)
+
+
+def _pcm_to_mp3(pcm: bytes) -> tuple[bytes, int]:
     duration_ms = round(len(pcm) / (_BYTES_PER_SAMPLE * SAMPLE_RATE) * 1000)
     mp3 = _ffmpeg(
         [

@@ -113,3 +113,35 @@ def test_registry_builds_sarvam_engine() -> None:
     assert isinstance(engine, SarvamTTSEngine)
     assert engine.speaker == "kavitha"
     registry.close()
+
+
+def test_phrase_pauses_synthesise_each_phrase_and_join(monkeypatch) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["text"])
+        return httpx.Response(200, json={"audios": [base64.b64encode(b"wav:" + sent[-1].encode()).decode()]})
+
+    joined: dict = {}
+
+    def fake_phrases(parts):
+        joined["parts"] = parts
+        return b"mp3", 4321
+
+    monkeypatch.setattr(sarvam, "encode_phrases", fake_phrases)
+    engine = _engine(handler, phrase_pauses=True)
+    result = engine.synthesize("యెహోవా నా కాపరి; నాకు లేమి కలుగదు.")
+    assert sent == ["యెహోవా నా కాపరి;", "నాకు లేమి కలుగదు."]
+    assert [pause for _, pause in joined["parts"]] == [550, 0]
+    assert result.audio == b"mp3" and result.duration_ms == 4321
+
+
+def test_phrase_pauses_single_phrase_uses_one_request(fake_encode) -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json={"audios": [base64.b64encode(b"wav").decode()]})
+
+    _engine(handler, phrase_pauses=True).synthesize("ఒకే వాక్యము")
+    assert len(calls) == 1

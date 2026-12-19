@@ -33,6 +33,14 @@ class FakeStorage:
     def get_bytes(self, key: str) -> bytes | None:
         return self.objects.get(key)
 
+    def get_range(self, key: str, start: int, end: int) -> tuple[bytes, int] | None:
+        data = self.objects.get(key)
+        return None if data is None else (data[start : end + 1], len(data))
+
+    def size_of(self, key: str) -> int | None:
+        data = self.objects.get(key)
+        return None if data is None else len(data)
+
     def presigned_get_url(self, key: str, expires_in: int | None = None) -> str:
         return f"http://phone-visible-host:9000/bucket/{key}?X-Amz-Signature=fake"
 

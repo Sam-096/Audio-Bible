@@ -20,7 +20,7 @@ from app.services.voices import get_voice
 logger = logging.getLogger(__name__)
 
 # Bump when the normaliser or audio pipeline changes in a way that should regenerate audio.
-PIPELINE_REVISION = "1"
+PIPELINE_REVISION = "2"  # 2: phrase-by-phrase synthesis with pauses at punctuation
 
 
 def speech_text_for(settings: Settings, verse_text: str, book_name_te: str, chapter: int, verse: int) -> str:

@@ -40,6 +40,22 @@ export interface VerseAudio {
   cache_key: string;
 }
 
+export interface VerseTiming {
+  verse: number;
+  start_ms: number;
+  duration_ms: number;
+}
+
+/** The whole chapter as one continuous recording, with where each verse starts in it. */
+export interface ChapterFile {
+  url: string;
+  /** Stable id for the audio content; changes when any verse's audio changes. */
+  cache_key: string;
+  size: number;
+  duration_ms: number;
+  verses: VerseTiming[];
+}
+
 export interface ChapterAudio {
   book_code: string;
   chapter: number;
@@ -47,6 +63,8 @@ export interface ChapterAudio {
   complete: boolean;
   url_expires_in: number;
   verses: VerseAudio[];
+  /** Present once every verse is ready (older servers never send it). */
+  chapter_file?: ChapterFile | null;
 }
 
 export interface Voice {

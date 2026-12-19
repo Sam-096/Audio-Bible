@@ -18,6 +18,23 @@ class VerseAudioOut(BaseModel):
     cache_key: str
 
 
+class VerseTimingOut(BaseModel):
+    verse: int
+    start_ms: int
+    duration_ms: int
+
+
+class ChapterFileOut(BaseModel):
+    """The whole chapter as one continuous recording."""
+
+    url: str
+    # Stable cache key for clients: changes whenever any verse's audio changes.
+    cache_key: str
+    size: int
+    duration_ms: int
+    verses: list[VerseTimingOut]
+
+
 class ChapterAudioOut(BaseModel):
     book_code: str
     chapter: int
@@ -25,3 +42,5 @@ class ChapterAudioOut(BaseModel):
     complete: bool  # all verses ready
     url_expires_in: int
     verses: list[VerseAudioOut]
+    # Present once every verse is ready (chapter endpoint and voice navigation only).
+    chapter_file: ChapterFileOut | None = None

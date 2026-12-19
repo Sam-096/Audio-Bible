@@ -103,6 +103,29 @@ class StorageService:
                 return None
             raise
 
+    def get_range(self, key: str, start: int, end: int) -> tuple[bytes, int] | None:
+        """Bytes ``start..end`` (inclusive) and the object's total size, or None if it is missing."""
+        try:
+            obj = self._client.get_object(Bucket=self.bucket, Key=key, Range=f"bytes={start}-{end}")
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            if code == "InvalidRange":
+                return b"", self.size_of(key) or 0
+            raise
+        total = obj.get("ContentRange", "").rpartition("/")[2]
+        data = obj["Body"].read()
+        return data, int(total) if total.isdigit() else len(data)
+
+    def size_of(self, key: str) -> int | None:
+        try:
+            return int(self._client.head_object(Bucket=self.bucket, Key=key)["ContentLength"])
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+
     def presigned_get_url(self, key: str, expires_in: int | None = None) -> str:
         return self._presign_client.generate_presigned_url(
             "get_object",

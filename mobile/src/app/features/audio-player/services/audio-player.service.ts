@@ -2,7 +2,14 @@ import { Injectable, computed, effect, inject, signal, untracked } from '@angula
 import { NativeAudio } from '@capgo/native-audio';
 
 import { ApiError } from '../../../core/api/api-client.service';
-import { ChapterAudio, ChapterRef, VerseAudio, sameChapter } from '../../../core/models/api.models';
+import {
+  ChapterAudio,
+  ChapterFile,
+  ChapterRef,
+  VerseAudio,
+  VerseTiming,
+  sameChapter,
+} from '../../../core/models/api.models';
 import { SettingsService } from '../../../core/settings/settings.service';
 import { JsonStore } from '../../../core/storage/json-store.service';
 import { environment } from '../../../../environments/environment';
@@ -48,15 +55,21 @@ const MAX_WAIT_MS = 120_000;
 /** Refresh presigned URLs this long before they actually expire. */
 const URL_SAFETY_MARGIN_MS = 60_000;
 const PREFETCH_AHEAD = 2;
+/** After a seek, ignore position events that still report the old place for this long. */
+const SEEK_SETTLE_MS = 600;
 /** A 'no audio yet' verdict is re-checked after this long: recordings are added over time. */
 const SILENT_TTL_MS = 10 * 60_000;
 
 /**
- * Verse-by-verse chapter player on top of @capgo/native-audio (native MediaPlayer / AVAudioPlayer,
- * which keep playing when the WebView is backgrounded; HTMLAudio in the browser preview).
+ * Chapter player on top of @capgo/native-audio (native MediaPlayer / AVAudioPlayer, which keep
+ * playing when the WebView is backgrounded; HTMLAudio in the browser preview).
  *
- * - Plays one verse MP3 at a time and auto-advances on the plugin's `complete` event, through the
- *   whole chapter and (if enabled) on into the next chapter that has text.
+ * - When the server offers the whole chapter as one recording (`chapter_file`), it is downloaded
+ *   once and played straight through: no fetch or gap between verses. The current verse follows
+ *   the playback position; previous / next / tapping a verse seek within the same file.
+ * - Otherwise (older server, chapter not fully recorded yet) it plays one verse MP3 at a time and
+ *   auto-advances on the plugin's `complete` event.
+ * - At the end of a chapter it continues (if enabled) into the next chapter that has text.
  * - Audio is resolved through AudioCacheService: from disk if cached, else downloaded and saved.
  * - Verses still being synthesised on the server are polled until ready ('waiting' status).
  * - The chapter's playlist is persisted, so cached verses still play offline.
@@ -101,6 +114,9 @@ export class AudioPlayerService {
   /** Incremented by every user/auto action; async work for an older token is abandoned. */
   private opToken = 0;
   private configured: Promise<void> | null = null;
+  /** Set while the loaded asset is a whole-chapter recording. */
+  private chapterAsset: { ref: ChapterRef; timings: VerseTiming[] } | null = null;
+  private seekSettle: { verse: number; until: number } | null = null;
   private serviceRunning = false;
 
   constructor() {
@@ -222,6 +238,19 @@ export class AudioPlayerService {
     const session = this.session();
     if (!session) return;
 
+    // The chapter recording is already loaded: moving to another verse is just a seek.
+    const loaded = this.chapterAsset;
+    const timing = loaded?.timings.find((t) => t.verse === verse);
+    if (loaded && timing && this.assetId && !retryFailed && sameChapter(loaded.ref, session.ref)) {
+      try {
+        await this.seekWithinChapter(this.assetId, timing);
+        return;
+      } catch (err) {
+        if (token !== this.opToken) return;
+        console.warn('[player] seek failed; reloading the chapter', err);
+      }
+    }
+
     this.currentVerse.set(verse);
     this.error.set(null);
     this.status.set('loading');
@@ -231,6 +260,14 @@ export class AudioPlayerService {
     try {
       await this.ensureConfigured();
       await this.releaseAsset();
+
+      const chapter = await this.resolveChapterFile(session, token, retryFailed);
+      this.check(token);
+      if (chapter) {
+        await this.startChapterFile(session, chapter.file, chapter.uri, verse, token);
+        return;
+      }
+
       const { uri, entry } = await this.resolveVerse(session, verse, token, retryFailed);
       this.check(token);
 
@@ -276,6 +313,99 @@ export class AudioPlayerService {
             : 'failed',
       );
     }
+  }
+
+  /**
+   * The whole-chapter recording, if the server offers one: from disk when cached (works offline),
+   * else downloaded now. Null means play verse by verse.
+   */
+  private async resolveChapterFile(
+    session: PlayerSession,
+    token: number,
+    retryFailed: boolean,
+  ): Promise<{ file: ChapterFile; uri: string } | null> {
+    await this.loadPersistedPlaylist(session.ref);
+    this.check(token);
+    if (retryFailed || !this.playlistFetchedAt || this.urlsExpired()) {
+      try {
+        await this.refreshPlaylist(session.ref, retryFailed);
+      } catch (err) {
+        if (!this.playlist) throw err; // offline with nothing saved
+      }
+      this.check(token);
+    }
+    const file = this.playlist?.chapter_file;
+    if (!file?.verses.length) return null;
+    const cached = await this.cache.cachedUri(file.cache_key);
+    if (cached) return { file, uri: cached };
+    return { file, uri: await this.cache.resolveChapter(file) };
+  }
+
+  private async startChapterFile(
+    session: PlayerSession,
+    file: ChapterFile,
+    uri: string,
+    verse: number,
+    token: number,
+  ): Promise<void> {
+    const timing = file.verses.find((t) => t.verse === verse) ?? file.verses[0];
+    const assetId = `${session.ref.book}-${session.ref.chapter}-chapter-${token}`;
+    await NativeAudio.preload({
+      assetId,
+      assetPath: uri,
+      isUrl: true,
+      notificationMetadata: {
+        title: `${session.bookName} ${session.ref.chapter}`,
+        artist: 'Speak Lord',
+        album: session.bookName,
+      },
+    });
+    if (token !== this.opToken) {
+      await NativeAudio.unload({ assetId }).catch(() => undefined);
+      return;
+    }
+    this.assetId = assetId;
+    this.chapterAsset = { ref: session.ref, timings: file.verses };
+    await this.startService(session, timing.verse);
+    const at = timing.start_ms / 1000;
+    this.seekSettle = { verse: timing.verse, until: Date.now() + SEEK_SETTLE_MS };
+    await NativeAudio.play({ assetId, time: at });
+    await NativeAudio.setRate({ assetId, rate: this.settings.speed() }).catch(() => undefined);
+    this.check(token);
+    this.applyChapterTime(at);
+    this.status.set('playing');
+  }
+
+  private async seekWithinChapter(assetId: string, timing: VerseTiming): Promise<void> {
+    const at = timing.start_ms / 1000;
+    this.error.set(null);
+    this.seekSettle = { verse: timing.verse, until: Date.now() + SEEK_SETTLE_MS };
+    await NativeAudio.setCurrentTime({ assetId, time: at });
+    if (this.status() !== 'playing') {
+      await NativeAudio.resume({ assetId });
+      await NativeAudio.setRate({ assetId, rate: this.settings.speed() }).catch(() => undefined);
+    }
+    this.applyChapterTime(at);
+    this.status.set('playing');
+  }
+
+  /** Maps a position in the chapter recording to the current verse and its own progress. */
+  private applyChapterTime(seconds: number): void {
+    const timings = this.chapterAsset?.timings;
+    if (!timings?.length) return;
+    const ms = seconds * 1000 + 30; // round a seek target landing a hair early into its verse
+    let current = timings[0];
+    for (const t of timings) {
+      if (t.start_ms <= ms) current = t;
+      else break;
+    }
+    // For a moment after a seek, the plugin may still report the old position: ignore those.
+    const settle = this.seekSettle;
+    if (settle && Date.now() >= settle.until) this.seekSettle = null;
+    else if (settle && current.verse !== settle.verse) return;
+    if (this.currentVerse() !== current.verse) this.currentVerse.set(current.verse);
+    this.position.set(Math.max(0, seconds - current.start_ms / 1000));
+    this.duration.set(current.duration_ms / 1000);
   }
 
   /** Returns a playable URI for a verse, waiting for server-side synthesis if necessary. */
@@ -385,7 +515,8 @@ export class AudioPlayerService {
     const s = this.session();
     const i = this.indexOfCurrent();
     if (!s) return;
-    if (i >= 0 && i < s.verses.length - 1) {
+    // Verse-by-verse mode: on to the next verse. A chapter recording ending is the chapter's end.
+    if (!this.chapterAsset && i >= 0 && i < s.verses.length - 1) {
       await this.playVerse(s.verses[i + 1]);
       return;
     }
@@ -438,14 +569,17 @@ export class AudioPlayerService {
         }).catch((err) => console.warn('[player] configure failed', err));
         await NativeAudio.addListener('complete', (e) => void this.onVerseComplete(e.assetId));
         await NativeAudio.addListener('currentTime', (e) => {
-          if (e.assetId === this.assetId) this.position.set(e.currentTime);
+          if (e.assetId !== this.assetId) return;
+          if (this.chapterAsset) this.applyChapterTime(e.currentTime);
+          else this.position.set(e.currentTime);
         });
         // Lock-screen / notification transport controls.
         await NativeAudio.addListener('playbackState', (e) => {
           if (e.assetId !== this.assetId || e.reason === 'complete') return;
           if (e.state === 'playing') this.status.set('playing');
           else if (e.state === 'paused' && this.status() === 'playing') this.status.set('paused');
-          if (e.duration && e.duration > 0) this.duration.set(e.duration);
+          // In chapter mode the duration shown is the current verse's, not the recording's.
+          if (!this.chapterAsset && e.duration && e.duration > 0) this.duration.set(e.duration);
         }).catch(() => undefined); // not emitted on web
       })();
     }
@@ -455,6 +589,8 @@ export class AudioPlayerService {
   private async releaseAsset(): Promise<void> {
     const id = this.assetId;
     this.assetId = null;
+    this.chapterAsset = null;
+    this.seekSettle = null;
     if (!id) return;
     await NativeAudio.stop({ assetId: id }).catch(() => undefined);
     await NativeAudio.unload({ assetId: id }).catch(() => undefined);

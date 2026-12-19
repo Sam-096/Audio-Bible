@@ -57,3 +57,26 @@ def test_speech_text_with_reference() -> None:
     assert text.startswith("కీర్తనల గ్రంథము, ఇరవై మూడవ అధ్యాయము, ఒకటవ వచనము.")
     assert text.endswith("యెహోవా నా కాపరి")
     assert not any(ch.isdigit() for ch in text)
+
+
+def test_split_phrases_pauses_by_punctuation() -> None:
+    from app.services.telugu_normalizer import split_phrases
+
+    text = "యెహోవా నా కాపరి; నాకు లేమి కలుగదు. నీవు నాకు తోడైయుందువు, నీ దండము నన్ను ఆదరించును."
+    assert split_phrases(text) == [
+        ("యెహోవా నా కాపరి;", 550),
+        ("నాకు లేమి కలుగదు.", 750),
+        ("నీవు నాకు తోడైయుందువు,", 300),
+        ("నీ దండము నన్ను ఆదరించును.", 0),
+    ]
+
+
+def test_split_phrases_keeps_closing_quotes_and_merges_fragments() -> None:
+    from app.services.telugu_normalizer import split_phrases
+
+    assert split_phrases("ఆయన, “నేనే మార్గము.” అని చెప్పెను") == [
+        ("ఆయన, “నేనే మార్గము.”", 750),
+        ("అని చెప్పెను", 0),
+    ]
+    assert split_phrases("ఒకే వాక్యము") == [("ఒకే వాక్యము", 0)]
+    assert split_phrases("3.5 వచనము") == [("3.5 వచనము", 0)]  # no space: not a boundary

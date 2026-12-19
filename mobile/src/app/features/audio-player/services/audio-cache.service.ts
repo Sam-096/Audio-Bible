@@ -2,14 +2,16 @@ import { Injectable, signal } from '@angular/core';
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 
-import { VerseAudio } from '../../../core/models/api.models';
+import { ChapterFile, VerseAudio } from '../../../core/models/api.models';
 
 const ROOT = 'audio';
 const DOWNLOAD_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 800;
+/** Bytes per request; the API answers at most 4 MB per response, so ask for less. */
+const CHUNK_BYTES = 3_500_000;
 
 /**
- * Saves verse MP3s to the device (Directory.Data) so repeat listens play from disk, offline.
+ * Saves verse and whole-chapter MP3s to the device (Directory.Data) so repeat listens play from disk, offline.
  *
  * Layout: audio/<object key without .mp3>/<content hash>.mp3, e.g.
  *   audio/telugu-bible/PSA/23/1_te-espeak/3f9c2a1b7d0e4c55.mp3
@@ -29,15 +31,26 @@ export class AudioCacheService {
   /** Playable URI for a ready verse: file:// when cached (or now downloaded), else its remote URL. */
   async resolve(audio: VerseAudio): Promise<string> {
     if (!audio.url) throw new Error(`Verse ${audio.verse} audio is not ready`);
-    if (!this.enabled) return audio.url;
+    return this.resolveFile(audio.url, audio.cache_key);
+  }
 
-    const { dir, path } = this.locate(audio.cache_key);
+  /** Same for the whole-chapter recording (downloaded in ranges when it is large). */
+  resolveChapter(file: ChapterFile): Promise<string> {
+    return this.resolveFile(file.url, file.cache_key, file.size);
+  }
+
+  private async resolveFile(url: string, cacheKey: string, expectedSize?: number): Promise<string> {
+    if (!this.enabled) return url;
+
+    const { dir, path } = this.locate(cacheKey);
     const cached = await this.uriIfExists(path);
     if (cached) return cached;
 
     let pending = this.inFlight.get(path);
     if (!pending) {
-      pending = this.download(audio.url, dir, path).finally(() => this.inFlight.delete(path));
+      pending = this.download(url, dir, path, expectedSize).finally(() =>
+        this.inFlight.delete(path),
+      );
       this.inFlight.set(path, pending);
     }
     return pending;
@@ -96,16 +109,39 @@ export class AudioCacheService {
     }
   }
 
-  private async download(url: string, dir: string, path: string): Promise<string> {
-    const data = await this.fetchWithRetry(url);
-    // Write to a temp name then rename, so an interrupted write never looks like a cached file.
+  /**
+   * Downloads in byte ranges of CHUNK_BYTES, appending to a temp file that is renamed into place
+   * only when complete, so an interrupted download never looks like a cached file.
+   */
+  private async download(
+    url: string,
+    dir: string,
+    path: string,
+    expectedSize?: number,
+  ): Promise<string> {
     const tmp = `${path}.part`;
-    await Filesystem.writeFile({
-      path: tmp,
-      directory: Directory.Data,
-      data,
-      recursive: true,
-    });
+    let offset = 0;
+    let total = expectedSize ?? Number.POSITIVE_INFINITY;
+    while (offset < total) {
+      const chunk = await this.fetchWithRetry(url, offset, offset + CHUNK_BYTES - 1);
+      // Keep the plugin as the call receiver (no detached method references).
+      if (offset === 0) {
+        await Filesystem.writeFile({
+          path: tmp,
+          directory: Directory.Data,
+          data: chunk.data,
+          recursive: true,
+        });
+      } else {
+        await Filesystem.appendFile({ path: tmp, directory: Directory.Data, data: chunk.data });
+      }
+      offset += chunk.bytes;
+      total = chunk.total;
+    }
+    if (expectedSize !== undefined && offset !== expectedSize) {
+      await Filesystem.deleteFile({ path: tmp, directory: Directory.Data }).catch(() => undefined);
+      throw new Error(`Audio download incomplete (${offset} of ${expectedSize} bytes)`);
+    }
     await Filesystem.rename({
       from: tmp,
       to: path,
@@ -118,21 +154,35 @@ export class AudioCacheService {
   }
 
   /**
-   * Native HTTP (no CORS; works for plain-HTTP LAN MinIO); on device, blob bodies are base64.
+   * One byte range over native HTTP (no CORS; works for plain-HTTP LAN MinIO). On device, blob
+   * bodies arrive base64-encoded. A 200 means the server sent the whole file.
    * Mobile data drops packets: a network error or a 5xx/429 is retried once after a short pause.
    * A 4xx is final (gone or expired link), so the player can refresh its playlist instead.
    */
-  private async fetchWithRetry(url: string, attempt = 1): Promise<string> {
+  private async fetchWithRetry(
+    url: string,
+    start: number,
+    end: number,
+    attempt = 1,
+  ): Promise<{ data: string; bytes: number; total: number }> {
     let status = 0;
     try {
       const res = await CapacitorHttp.get({
         url,
+        headers: { Range: `bytes=${start}-${end}` },
         responseType: 'blob',
         connectTimeout: 15_000,
         readTimeout: 30_000,
       });
       status = res.status;
-      if (status === 200 && typeof res.data === 'string' && res.data.length) return res.data;
+      const data = typeof res.data === 'string' ? res.data : '';
+      const bytes = base64Bytes(data);
+      if (status === 200 && bytes && start === 0) return { data, bytes, total: bytes };
+      if (status === 206 && bytes) {
+        const range = headerValue(res.headers, 'content-range') ?? '';
+        const size = Number(range.split('/')[1]);
+        return { data, bytes, total: Number.isFinite(size) && size > 0 ? size : start + bytes };
+      }
     } catch (err) {
       if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
     }
@@ -141,7 +191,7 @@ export class AudioCacheService {
       throw new Error(`Audio download failed (HTTP ${status})`);
     }
     await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    return this.fetchWithRetry(url, attempt + 1);
+    return this.fetchWithRetry(url, start, end, attempt + 1);
   }
 
   /** Remove older versions of the same verse (different content hash). */
@@ -169,4 +219,20 @@ export class AudioCacheService {
     }
     return total;
   }
+}
+
+/** Decoded size of a base64 string. */
+function base64Bytes(b64: string): number {
+  if (!b64) return 0;
+  const clean = b64.replace(/\s/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  return (clean.length * 3) / 4 - padding;
+}
+
+function headerValue(headers: Record<string, string> | undefined, name: string): string | null {
+  if (!headers) return null;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === name) return value;
+  }
+  return null;
 }

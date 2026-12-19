@@ -115,3 +115,43 @@ def build_speech_text(
         prefix = normalize_text(f"{book_name_te}, {reference_to_telugu(chapter, verse)}.")
         return f"{prefix} {body}"
     return body
+
+
+# Pause after a phrase, by the punctuation that ends it, the way scripture is read aloud:
+# a breath at a comma, a longer rest at a semicolon or colon, a full stop at a sentence end.
+PAUSE_MS = {",": 300, ";": 550, ":": 550, ".": 750, "!": 750, "?": 750, "।": 750, "॥": 750}
+_PHRASE_END_RE = re.compile(r"""([,;:.!?।॥])(["'”’)\]]*)\s+""")
+_MIN_PHRASE_CHARS = 8  # shorter fragments are read with the next phrase, not on their own
+
+
+def split_phrases(text: str) -> list[tuple[str, int]]:
+    """Split speech text at punctuation into ``(phrase, pause_ms_after)``; the last pause is 0.
+
+    The punctuation stays on its phrase so the voice still gives it the right intonation.
+    """
+    phrases: list[tuple[str, int]] = []
+    start = 0
+    for m in _PHRASE_END_RE.finditer(text):
+        phrases.append((text[start : m.end()].strip(), PAUSE_MS[m.group(1)]))
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        phrases.append((tail, 0))
+    merged: list[tuple[str, int]] = []
+    carry = ""
+    for phrase, pause in phrases:
+        phrase = f"{carry} {phrase}".strip() if carry else phrase
+        if len(phrase) < _MIN_PHRASE_CHARS and pause:
+            carry = phrase
+            continue
+        carry = ""
+        merged.append((phrase, pause))
+    if carry:
+        if merged:
+            last, _ = merged[-1]
+            merged[-1] = (f"{last} {carry}", 0)
+        else:
+            merged.append((carry, 0))
+    if merged:
+        merged[-1] = (merged[-1][0], 0)
+    return merged

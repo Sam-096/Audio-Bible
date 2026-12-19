@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     sarvam_sample_rate: int = 24000
     sarvam_temperature: float | None = None  # 0.01-1.0; None = API default
     sarvam_timeout_seconds: float = 60.0
+    # Read like a person reads scripture: real pauses at commas, semicolons and full stops.
+    sarvam_phrase_pauses: bool = True
     # Speech-to-text for voice navigation ("యోహాను మూడవ అధ్యాయం పదహారవ వచనం").
     sarvam_stt_url: str = "https://api.sarvam.ai/speech-to-text"
     sarvam_stt_model: str = "saaras:v4"

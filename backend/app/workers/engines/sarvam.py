@@ -14,7 +14,8 @@ import binascii
 
 import httpx
 
-from app.workers.engines.audio_utils import encode_mp3
+from app.services.telugu_normalizer import split_phrases
+from app.workers.engines.audio_utils import encode_mp3, encode_phrases
 from app.workers.engines.base import SynthesisResult, TTSEngine, TTSEngineError
 
 DEFAULT_URL = "https://api.sarvam.ai/text-to-speech"
@@ -39,6 +40,7 @@ class SarvamTTSEngine(TTSEngine):
         url: str = DEFAULT_URL,
         timeout: float = 60.0,
         client: httpx.Client | None = None,
+        phrase_pauses: bool = False,
     ):
         if not api_key:
             raise TTSEngineError("SARVAM_API_KEY is not configured", retryable=False)
@@ -53,6 +55,9 @@ class SarvamTTSEngine(TTSEngine):
         self.temperature = temperature
         self.client = client or httpx.Client(timeout=timeout)
         self._headers = {"api-subscription-key": api_key}
+        # Synthesise phrase by phrase and set real pauses at punctuation (see split_phrases):
+        # the model alone runs commas and full stops together. Same characters billed.
+        self.phrase_pauses = phrase_pauses
 
     def build_payload(self, text: str) -> dict:
         payload: dict = {
@@ -77,6 +82,14 @@ class SarvamTTSEngine(TTSEngine):
             raise TTSEngineError("Empty text", retryable=False)
         if len(text) > MAX_CHARS:
             raise TTSEngineError(f"Text is {len(text)} chars; Sarvam accepts at most {MAX_CHARS}", retryable=False)
+        phrases = split_phrases(text) if self.phrase_pauses else []
+        if len(phrases) > 1:
+            mp3, duration_ms = encode_phrases([(self._request_wav(p), pause) for p, pause in phrases])
+            return SynthesisResult(audio=mp3, duration_ms=duration_ms)
+        mp3, duration_ms = encode_mp3(self._request_wav(text))
+        return SynthesisResult(audio=mp3, duration_ms=duration_ms)
+
+    def _request_wav(self, text: str) -> bytes:
         try:
             resp = self.client.post(self.url, json=self.build_payload(text), headers=self._headers)
         except httpx.HTTPError as exc:
@@ -95,9 +108,7 @@ class SarvamTTSEngine(TTSEngine):
             raise TTSEngineError(f"Unexpected Sarvam response: {resp.text[:200]}") from exc
         if not wav:
             raise TTSEngineError("Sarvam returned no audio")
-
-        mp3, duration_ms = encode_mp3(wav)
-        return SynthesisResult(audio=mp3, duration_ms=duration_ms)
+        return wav
 
     def close(self) -> None:
         self.client.close()

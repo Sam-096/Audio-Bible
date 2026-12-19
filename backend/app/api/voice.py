@@ -125,5 +125,5 @@ def navigate(
         reference=reference,
         available=True,
         start_verse=ref.verse or (numbers[0] if numbers else None),
-        audio=_to_out(audio_svc, request, book.code, ref.chapter, voice_id, verses),
+        audio=_to_out(audio_svc, request, book.code, ref.chapter, voice_id, verses, expected_verses=len(numbers)),
     )
