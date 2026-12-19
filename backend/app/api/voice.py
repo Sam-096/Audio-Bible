@@ -7,7 +7,7 @@ It comes from the pre-generated MP3s in object storage (see scripts/pregenerate_
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from pydantic import BaseModel
 
 from app.api.deps import AppSettings, AudioSvc, DbSession
@@ -64,6 +64,7 @@ def parser_for(db) -> ReferenceParser:
 
 @router.post("/navigate", response_model=VoiceNavigateOut)
 def navigate(
+    request: Request,
     db: DbSession,
     settings: AppSettings,
     audio_svc: AudioSvc,
@@ -124,5 +125,5 @@ def navigate(
         reference=reference,
         available=True,
         start_verse=ref.verse or (numbers[0] if numbers else None),
-        audio=_to_out(audio_svc, book.code, ref.chapter, voice_id, verses),
+        audio=_to_out(audio_svc, request, book.code, ref.chapter, voice_id, verses),
     )

@@ -94,6 +94,15 @@ class StorageService:
                 return False
             raise
 
+    def get_bytes(self, key: str) -> bytes | None:
+        """Whole object, or None when it does not exist. Verse MP3s are small (tens of KB)."""
+        try:
+            return self._client.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+
     def presigned_get_url(self, key: str, expires_in: int | None = None) -> str:
         return self._presign_client.generate_presigned_url(
             "get_object",

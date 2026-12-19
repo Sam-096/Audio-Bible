@@ -72,6 +72,14 @@ class Settings(BaseSettings):
     # Unset: taken from a Supabase pooler host (aws-0-<region>.pooler.supabase.com), else us-east-1.
     s3_region: str | None = None
     presigned_url_ttl_seconds: int = Field(default=900, ge=60, le=7 * 24 * 3600)
+    # Serve verse audio through this API (GET /audio/files/...) instead of handing phones presigned
+    # storage URLs. Some ISPs block or hijack *.supabase.co, so in production listeners must only
+    # ever need to reach the API's own domain; responses are immutable and cached by the CDN.
+    # Unset: on when running serverless (Vercel), off for local MinIO setups.
+    audio_proxy: bool | None = None
+    # Absolute origin for proxied audio URLs (e.g. https://audio-bible-backend.vercel.app).
+    # Unset: derived from the request (X-Forwarded-Proto / Host).
+    public_base_url: str | None = None
 
     # --- TTS ---------------------------------------------------------------
     # Blank = automatic: "sarvam-te" when SARVAM_API_KEY is set, else "te-espeak".
@@ -155,6 +163,8 @@ class Settings(BaseSettings):
             self.s3_endpoint_url = self.supabase_url.rstrip("/") + "/storage/v1/s3"
             if "s3_public_endpoint_url" not in self.model_fields_set:
                 self.s3_public_endpoint_url = self.s3_endpoint_url
+        if self.audio_proxy is None:
+            self.audio_proxy = self.serverless
         if not self.s3_region:
             match = _SUPABASE_POOLER_REGION.search(self.database_url)
             self.s3_region = match.group(1) if match else "us-east-1"

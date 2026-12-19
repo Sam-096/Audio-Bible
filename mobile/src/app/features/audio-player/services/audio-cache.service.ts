@@ -5,6 +5,8 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { VerseAudio } from '../../../core/models/api.models';
 
 const ROOT = 'audio';
+const DOWNLOAD_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 800;
 
 /**
  * Saves verse MP3s to the device (Directory.Data) so repeat listens play from disk, offline.
@@ -95,22 +97,13 @@ export class AudioCacheService {
   }
 
   private async download(url: string, dir: string, path: string): Promise<string> {
-    // Native HTTP: no CORS, works for plain-HTTP LAN MinIO. On device, blob responses are base64.
-    const res = await CapacitorHttp.get({
-      url,
-      responseType: 'blob',
-      connectTimeout: 15_000,
-      readTimeout: 30_000,
-    });
-    if (res.status !== 200 || typeof res.data !== 'string' || !res.data.length) {
-      throw new Error(`Audio download failed (HTTP ${res.status})`);
-    }
+    const data = await this.fetchWithRetry(url);
     // Write to a temp name then rename, so an interrupted write never looks like a cached file.
     const tmp = `${path}.part`;
     await Filesystem.writeFile({
       path: tmp,
       directory: Directory.Data,
-      data: res.data,
+      data,
       recursive: true,
     });
     await Filesystem.rename({
@@ -122,6 +115,33 @@ export class AudioCacheService {
     await this.pruneSiblings(dir, path);
     const { uri } = await Filesystem.getUri({ path, directory: Directory.Data });
     return uri;
+  }
+
+  /**
+   * Native HTTP (no CORS; works for plain-HTTP LAN MinIO); on device, blob bodies are base64.
+   * Mobile data drops packets: a network error or a 5xx/429 is retried once after a short pause.
+   * A 4xx is final (gone or expired link), so the player can refresh its playlist instead.
+   */
+  private async fetchWithRetry(url: string, attempt = 1): Promise<string> {
+    let status = 0;
+    try {
+      const res = await CapacitorHttp.get({
+        url,
+        responseType: 'blob',
+        connectTimeout: 15_000,
+        readTimeout: 30_000,
+      });
+      status = res.status;
+      if (status === 200 && typeof res.data === 'string' && res.data.length) return res.data;
+    } catch (err) {
+      if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
+    }
+    const retriable = status === 0 || status === 429 || status >= 500;
+    if (!retriable || attempt >= DOWNLOAD_ATTEMPTS) {
+      throw new Error(`Audio download failed (HTTP ${status})`);
+    }
+    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+    return this.fetchWithRetry(url, attempt + 1);
   }
 
   /** Remove older versions of the same verse (different content hash). */

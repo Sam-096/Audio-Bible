@@ -30,6 +30,9 @@ class FakeStorage:
     def upload_bytes(self, key: str, data: bytes, **_: object) -> None:
         self.objects[key] = data
 
+    def get_bytes(self, key: str) -> bytes | None:
+        return self.objects.get(key)
+
     def presigned_get_url(self, key: str, expires_in: int | None = None) -> str:
         return f"http://phone-visible-host:9000/bucket/{key}?X-Amz-Signature=fake"
 

@@ -48,6 +48,8 @@ const MAX_WAIT_MS = 120_000;
 /** Refresh presigned URLs this long before they actually expire. */
 const URL_SAFETY_MARGIN_MS = 60_000;
 const PREFETCH_AHEAD = 2;
+/** A 'no audio yet' verdict is re-checked after this long: recordings are added over time. */
+const SILENT_TTL_MS = 10 * 60_000;
 
 /**
  * Verse-by-verse chapter player on top of @capgo/native-audio (native MediaPlayer / AVAudioPlayer,
@@ -72,8 +74,8 @@ export class AudioPlayerService {
   readonly currentVerse = signal<number | null>(null);
   readonly status = signal<PlayerStatus>('idle');
   readonly error = signal<PlayerErrorKind | null>(null);
-  /** Chapters the server has no audio for (this session), so play can say so before it is tapped. */
-  readonly silentChapters = signal<ReadonlySet<string>>(new Set());
+  /** Chapters the server had no audio for, keyed book/chapter, with when that was seen. */
+  readonly silentChapters = signal<ReadonlyMap<string, number>>(new Map());
   /** Seconds into the current verse / its length. */
   readonly position = signal(0);
   readonly duration = signal(0);
@@ -194,12 +196,22 @@ export class AudioPlayerService {
 
   /** True when the server is known to have no audio for this chapter. */
   isSilent(ref: ChapterRef | null | undefined): boolean {
-    return !!ref && this.silentChapters().has(`${ref.book}/${ref.chapter}`);
+    if (!ref) return false;
+    const seen = this.silentChapters().get(`${ref.book}/${ref.chapter}`);
+    return seen !== undefined && Date.now() - seen < SILENT_TTL_MS;
   }
 
   private markSilent(ref: ChapterRef): void {
-    const next = new Set(this.silentChapters());
-    next.add(`${ref.book}/${ref.chapter}`);
+    const next = new Map(this.silentChapters());
+    next.set(`${ref.book}/${ref.chapter}`, Date.now());
+    this.silentChapters.set(next);
+  }
+
+  private clearSilent(ref: ChapterRef): void {
+    const key = `${ref.book}/${ref.chapter}`;
+    if (!this.silentChapters().has(key)) return;
+    const next = new Map(this.silentChapters());
+    next.delete(key);
     this.silentChapters.set(next);
   }
 
@@ -258,7 +270,8 @@ export class AudioPlayerService {
       this.error.set(
         err instanceof PlaybackFailure
           ? err.kind
-          : err instanceof ApiError && (err.kind === 'offline' || err.kind === 'timeout')
+          : (err instanceof ApiError && (err.kind === 'offline' || err.kind === 'timeout')) ||
+              (typeof navigator !== 'undefined' && navigator.onLine === false)
             ? 'offline'
             : 'failed',
       );
@@ -329,6 +342,7 @@ export class AudioPlayerService {
     const playlist = await this.audioRepo.chapterAudio(ref.book, ref.chapter, voice, retryFailed);
     this.playlist = playlist;
     this.playlistFetchedAt = Date.now();
+    if (playlist.verses.length) this.clearSilent(ref);
     void this.store.set(this.playlistKey(ref), playlist);
   }
 
