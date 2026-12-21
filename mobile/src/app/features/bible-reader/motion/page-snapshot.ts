@@ -7,6 +7,19 @@
  * page, which never needs one.
  */
 
+/** A capture that takes longer than this is abandoned: the turn falls back to the 2D page. */
+const CAPTURE_TIMEOUT_MS = 4000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`page capture timed out after ${ms} ms`)), ms);
+    promise.then(
+      (value) => (clearTimeout(timer), resolve(value)),
+      (err) => (clearTimeout(timer), reject(err)),
+    );
+  });
+}
+
 export interface PageSnapshot {
   canvas: HTMLCanvasElement;
   key: string;
@@ -81,16 +94,19 @@ export async function capturePage(
   stage.appendChild(frame);
   try {
     const scale = Math.min(window.devicePixelRatio || 1, 2);
-    const canvas = await domToCanvas(frame, {
-      width,
-      height,
-      scale,
-      backgroundColor: getComputedStyle(document.documentElement)
-        .getPropertyValue('--sl-paper')
-        .trim(),
-      // Grain is laid on below with the theme's own blend; the capture would ignore the blend.
-      style: { opacity: '1', position: 'relative', zIndex: 'auto', backgroundImage: 'none' },
-    });
+    const canvas = await withTimeout(
+      domToCanvas(frame, {
+        width,
+        height,
+        scale,
+        backgroundColor: getComputedStyle(document.documentElement)
+          .getPropertyValue('--sl-paper')
+          .trim(),
+        // Grain is laid on below with the theme's own blend; the capture would ignore the blend.
+        style: { opacity: '1', position: 'relative', zIndex: 'auto', backgroundImage: 'none' },
+      }),
+      CAPTURE_TIMEOUT_MS,
+    );
     await addGrain(canvas, scale);
     return { canvas, key, width, height };
   } finally {

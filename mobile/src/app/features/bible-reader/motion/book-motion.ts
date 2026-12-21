@@ -32,7 +32,16 @@ const COVER_OPEN_DEG = 100;
 /** Strips the leather cover is built from: enough for a smooth bow on a phone. */
 const COVER_STRIPS = 14;
 
+let motionPreference: 'system' | 'on' | 'off' = 'system';
+
+/** The reader's own choice (Settings → Animations), which overrides the phone's Reduce Motion. */
+export function setMotionPreference(preference: 'system' | 'on' | 'off'): void {
+  motionPreference = preference;
+}
+
 export function prefersReducedMotion(): boolean {
+  if (motionPreference === 'on') return false;
+  if (motionPreference === 'off') return true;
   return (
     typeof window !== 'undefined' &&
     !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches

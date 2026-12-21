@@ -714,20 +714,27 @@ export class BookIntro {
   }
 
   /** Opens the book onto ``page`` (a picture of the screen it lands on), then removes itself. */
+  /** The picture of the screen the book lands on; may arrive while the book is already opening. */
+  setPage(page: HTMLCanvasElement): void {
+    if (this.gone) return;
+    const map = new THREE.CanvasTexture(page);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    this.pageTop.map?.dispose();
+    this.pageTop.map = map;
+    this.pageTop.needsUpdate = true;
+  }
+
+  /** Opens the book (onto ``page``, if given), then removes itself. */
   open(page?: HTMLCanvasElement): Promise<void> {
     if (this.opening) return this.opening;
-    if (page && !this.gone) {
-      const map = new THREE.CanvasTexture(page);
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = 4;
-      this.pageTop.map?.dispose();
-      this.pageTop.map = map;
-      this.pageTop.needsUpdate = true;
-    }
+    if (page) this.setPage(page);
     let t = 0;
     this.run = { stopped: false };
     this.opening = animate((dt) => {
-      t += Math.min(dt, 1 / 30);
+      // Real time, so a slow phone drops frames instead of playing in slow motion. A long gap
+      // (the tab was hidden) is clamped so the book doesn't jump straight to the end.
+      t += Math.min(dt, 0.1);
       this.cover.spring.step(Math.PI, dt);
       this.leaves.forEach((leaf, i) => {
         if (t > INTRO.leafDelays[i]) leaf.spring.step(Math.PI, dt);

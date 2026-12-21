@@ -120,6 +120,7 @@ export class AudioPlayerService {
   private serviceRunning = false;
 
   constructor() {
+    if (typeof window !== 'undefined') window.addEventListener('online', () => this.onOnline());
     // Apply speed changes to the verse that is currently loaded.
     effect(() => {
       const rate = this.settings.speed();
@@ -192,6 +193,12 @@ export class AudioPlayerService {
     if (this.session()?.verses.includes(verse)) await this.playVerse(verse);
   }
 
+  /** Called when the device comes back online: resume a listener who was cut off. */
+  private onOnline(): void {
+    if (this.status() === 'error' && this.error() === 'offline' && this.session())
+      void this.retry();
+  }
+
   async retry(): Promise<void> {
     const v = this.currentVerse();
     if (v) await this.playVerse(v, true);
@@ -251,6 +258,7 @@ export class AudioPlayerService {
       }
     }
 
+    let chapterError: unknown = null;
     this.currentVerse.set(verse);
     this.error.set(null);
     this.status.set('loading');
@@ -261,11 +269,23 @@ export class AudioPlayerService {
       await this.ensureConfigured();
       await this.releaseAsset();
 
-      const chapter = await this.resolveChapterFile(session, token, retryFailed);
-      this.check(token);
-      if (chapter) {
-        await this.startChapterFile(session, chapter.file, chapter.uri, verse, token);
-        return;
+      // The whole-chapter recording first; if it can't be fetched or started, fall back to
+      // playing verse by verse rather than failing the listener.
+      let chapter: { file: ChapterFile; uri: string } | null = null;
+      try {
+        chapter = await this.resolveChapterFile(session, token, retryFailed);
+        this.check(token);
+        if (chapter) {
+          await this.startChapterFile(session, chapter.file, chapter.uri, verse, token);
+          return;
+        }
+      } catch (err) {
+        if (err instanceof Superseded || token !== this.opToken) throw err;
+        if (!chapter) throw err; // no playlist at all (offline with nothing saved)
+        console.warn('[player] chapter recording failed; playing verse by verse', err);
+        chapterError = err;
+        await this.releaseAsset();
+        this.check(token);
       }
 
       const { uri, entry } = await this.resolveVerse(session, verse, token, retryFailed);
@@ -297,6 +317,9 @@ export class AudioPlayerService {
       this.prefetchAfter(session, verse);
     } catch (err) {
       if (err instanceof Superseded || token !== this.opToken) return;
+      // No verse audio either, but the chapter has a recording that failed to load: that is a
+      // network problem to retry, not a chapter without audio.
+      if (err instanceof NoAudio && chapterError) err = chapterError;
       if (err instanceof NoAudio) {
         this.markSilent(session.ref);
         this.status.set('unavailable');
@@ -367,7 +390,8 @@ export class AudioPlayerService {
     this.assetId = assetId;
     this.chapterAsset = { ref: session.ref, timings: file.verses };
     await this.startService(session, timing.verse);
-    const at = timing.start_ms / 1000;
+    // From the first verse, start at the very beginning: the reader announces the chapter first.
+    const at = timing === file.verses[0] ? 0 : timing.start_ms / 1000;
     this.seekSettle = { verse: timing.verse, until: Date.now() + SEEK_SETTLE_MS };
     await NativeAudio.play({ assetId, time: at });
     await NativeAudio.setRate({ assetId, rate: this.settings.speed() }).catch(() => undefined);

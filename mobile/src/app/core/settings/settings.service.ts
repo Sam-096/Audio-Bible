@@ -3,11 +3,14 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Preferences } from '@capacitor/preferences';
 
 import { environment } from '../../../environments/environment';
+import { setMotionPreference } from '../../features/bible-reader/motion/book-motion';
 import { ChapterRef } from '../models/api.models';
 
 export type ThemeMode = 'light' | 'dark';
 /** Page style, independent of day/night: printed-Bible ivory, or the original Swiss white. */
 export type ReadingTheme = 'ivory' | 'standard';
+/** Page-turn and Bible-opening animations: follow the phone's Reduce Motion setting, or override it. */
+export type MotionPreference = 'system' | 'on' | 'off';
 export const PLAYBACK_SPEEDS = [0.75, 1.0, 1.25] as const;
 export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 
@@ -17,6 +20,7 @@ export const FONT_SCALE_MAX = 1.6;
 interface PersistedSettings {
   theme: ThemeMode;
   readingTheme: ReadingTheme;
+  motion: MotionPreference;
   fontScale: number;
   speed: PlaybackSpeed;
   autoContinue: boolean;
@@ -36,6 +40,7 @@ export class SettingsService {
 
   readonly theme = signal<ThemeMode>(this.systemTheme());
   readonly readingTheme = signal<ReadingTheme>('ivory');
+  readonly motion = signal<MotionPreference>('system');
   /** Multiplier for the verse font size (1 = 20px). */
   readonly fontScale = signal(1);
   readonly speed = signal<PlaybackSpeed>(1.0);
@@ -64,6 +69,7 @@ export class SettingsService {
         this.readingTheme() === 'ivory',
       );
     });
+    effect(() => setMotionPreference(this.motion()));
     effect(() => {
       this.document.documentElement.style.setProperty(
         '--verse-font-scale',
@@ -75,6 +81,7 @@ export class SettingsService {
       const snapshot: PersistedSettings = {
         theme: this.theme(),
         readingTheme: this.readingTheme(),
+        motion: this.motion(),
         fontScale: this.fontScale(),
         speed: this.speed(),
         autoContinue: this.autoContinue(),
@@ -96,6 +103,8 @@ export class SettingsService {
         if (s.theme === 'light' || s.theme === 'dark') this.theme.set(s.theme);
         if (s.readingTheme === 'ivory' || s.readingTheme === 'standard')
           this.readingTheme.set(s.readingTheme);
+        if (s.motion === 'system' || s.motion === 'on' || s.motion === 'off')
+          this.motion.set(s.motion);
         if (typeof s.fontScale === 'number') this.setFontScale(s.fontScale);
         if (PLAYBACK_SPEEDS.includes(s.speed as PlaybackSpeed))
           this.speed.set(s.speed as PlaybackSpeed);

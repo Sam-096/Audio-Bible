@@ -42,11 +42,10 @@ export class ApiClient {
             timeout(REQUEST_TIMEOUT_MS),
             // Retry idempotent GETs on network errors / 5xx with backoff; never on 4xx.
             retry({
-              count: 2,
+              count: 3,
               delay: (err, attempt) => {
-                if (err instanceof HttpErrorResponse && err.status >= 400 && err.status < 500)
-                  throw err;
-                return timer(400 * 2 ** (attempt - 1));
+                if (!isRetryable(err)) throw err;
+                return timer(retryDelayMs(err, attempt));
               },
             }),
           ),
@@ -68,6 +67,21 @@ export class ApiClient {
   }
 }
 
+/** Network errors, timeouts, 5xx, and the 4xx that mean "try again later". */
+export function isRetryable(err: unknown): boolean {
+  if (!(err instanceof HttpErrorResponse)) return true; // timeout or network failure
+  if (err.status === 0 || err.status >= 500) return true;
+  return err.status === 408 || err.status === 425 || err.status === 429;
+}
+
+/** Exponential backoff with jitter; honours a short Retry-After from the server. */
+export function retryDelayMs(err: unknown, attempt: number): number {
+  const after = err instanceof HttpErrorResponse ? Number(err.headers?.get('Retry-After')) : NaN;
+  if (Number.isFinite(after) && after > 0) return Math.min(after * 1000, 5_000);
+  const base = 500 * 2 ** (attempt - 1);
+  return base + Math.random() * base * 0.3;
+}
+
 export function toApiError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
   if (err instanceof Error && err.name === 'TimeoutError') {
@@ -86,6 +100,15 @@ export function toApiError(err: unknown): ApiError {
     }
     if (err.status === 404)
       return new ApiError('not_found', serverMessage ?? 'Not found.', 404, code);
+    if (err.status === 503 || err.status === 502 || err.status === 504)
+      return new ApiError(
+        'server',
+        'The service is busy or briefly unavailable. Try again in a minute.',
+        err.status,
+        code,
+      );
+    if (err.status === 429)
+      return new ApiError('server', 'Too many requests. Wait a moment and try again.', 429, code);
     if (err.status >= 500)
       return new ApiError(
         'server',

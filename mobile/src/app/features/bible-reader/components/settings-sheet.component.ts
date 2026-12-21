@@ -67,6 +67,24 @@ import { AudioCacheService } from '../../audio-player/services/audio-cache.servi
             <ion-label><span lang="te">సాధారణం</span> · Standard</ion-label>
           </ion-segment-button>
         </ion-segment>
+        <p class="label spaced" id="motion-label">
+          <span lang="te">కదలికలు</span> · <span lang="en">Animations</span>
+        </p>
+        <ion-segment
+          aria-labelledby="motion-label"
+          [value]="settings.motion()"
+          (ionChange)="setMotion($event.detail.value)"
+        >
+          <ion-segment-button value="system">
+            <ion-label><span lang="te">ఫోన్ ప్రకారం</span> · Phone</ion-label>
+          </ion-segment-button>
+          <ion-segment-button value="on">
+            <ion-label><span lang="te">ఆన్</span> · On</ion-label>
+          </ion-segment-button>
+          <ion-segment-button value="off">
+            <ion-label><span lang="te">ఆఫ్</span> · Off</ion-label>
+          </ion-segment-button>
+        </ion-segment>
         <p class="label spaced" id="light-label">
           <span lang="te">వెలుతురు</span> · <span lang="en">Light</span>
         </p>
@@ -397,6 +415,10 @@ export class SettingsSheetComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     if (this.confirmTimer) clearTimeout(this.confirmTimer);
+  }
+
+  setMotion(value: unknown): void {
+    if (value === 'system' || value === 'on' || value === 'off') this.settings.motion.set(value);
   }
 
   setReadingTheme(theme: unknown): void {

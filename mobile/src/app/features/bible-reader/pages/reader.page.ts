@@ -75,10 +75,19 @@ let coverShown = false;
 const COVER_TITLE = 'పరిశుద్ధ గ్రంథము';
 /** How long the reader must be still before the page's picture (for the 3D turn) is taken. */
 const SNAPSHOT_STILL_MS = 1200;
+/** How long the opening Bible waits for its picture of the page before it starts anyway. */
+const INTRO_PICTURE_WAIT_MS = 700;
 
 /** Phones with few cores keep every turn in 2D rather than pay for the page's picture. */
 function capableDevice(): boolean {
-  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+  if (typeof navigator === 'undefined') return false;
+  // Safari reports a capped core count and no memory, so judge Apple devices separately: any
+  // iPhone or iPad that runs a current iOS (and therefore WebGL 2) turns a 3D page smoothly.
+  const apple =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (apple) return true;
+  const cores = navigator.hardwareConcurrency || 4;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
   return cores > 4 && memory >= 4;
 }
@@ -820,7 +829,15 @@ export class ReaderPage {
       untracked(() => this.openCover());
     });
 
+    // Back online after a failed load: try again by itself rather than waiting for a tap.
+    const onOnline = () => {
+      const state = this.state();
+      if (state.kind === 'error' && !state.notFound) void this.load();
+      else if (state.kind === 'ready' && state.stale) void this.load(this.ref(), true);
+    };
+    window.addEventListener('online', onOnline);
     inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('online', onOnline);
       this.leaf?.destroy();
       this.cover?.destroy();
       this.removeDesk();
@@ -1061,7 +1078,8 @@ export class ReaderPage {
           intro = null;
         }
       }
-      this.removeDesk();
+      // The 3D canvas fades in over the desk: take the desk away once it is covered.
+      setTimeout(() => this.removeDesk(), intro ? 300 : 0);
       if (!intro) return;
       if (this.coverOpened) return intro.destroy(); // the reader moved on without it
       this.cover = intro;
@@ -1187,10 +1205,17 @@ export class ReaderPage {
     this.cover = null;
     this.coverOpened = true;
     const wait = Math.max(0, COVER_MIN_MS - (performance.now() - this.coverShownAt));
-    setTimeout(async () => {
-      const page =
-        this.book3d && cover instanceof this.book3d.BookIntro ? await this.introPage() : null;
-      void cover.open(page ?? undefined);
+    setTimeout(() => {
+      const book = this.book3d && cover instanceof this.book3d.BookIntro ? cover : null;
+      if (!book) return void cover.open();
+      // The book lands on a picture of the real page. Wait for it briefly; if the phone is slow
+      // to take it, start opening anyway and lay it on the page when it arrives.
+      const picture = this.introPage();
+      void within(picture, INTRO_PICTURE_WAIT_MS).then((page) => {
+        if (page) book.setPage(page);
+        else void picture.then((late) => late && book.setPage(late));
+        void book.open();
+      });
     }, wait);
   }
 
