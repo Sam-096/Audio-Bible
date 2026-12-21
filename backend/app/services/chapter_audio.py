@@ -13,6 +13,7 @@ in a single upload and can never disagree.
 import hashlib
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -97,6 +98,25 @@ def _stored_manifest(storage: StorageService, key: str) -> ChapterManifest | Non
         return ChapterManifest(object_key=key, size=size, **manifest)
     except TypeError:
         return None
+
+
+# (book, chapter, voice) -> (checked at, manifest or None). Recordings are uploaded rarely, so a
+# lookup is remembered per instance: found ones for an hour, missing ones for ten minutes.
+_recorded_cache: dict[tuple[str, int, str], tuple[float, ChapterManifest | None]] = {}
+_RECORDED_TTL_S = 3600.0
+_RECORDED_MISS_TTL_S = 600.0
+
+
+def recorded_chapter(storage: StorageService, book_code: str, chapter: int, voice_id: str) -> ChapterManifest | None:
+    """A human-read recording of the whole chapter, uploaded with its manifest, or None."""
+    cache_key = (book_code, chapter, voice_id)
+    now = time.monotonic()
+    hit = _recorded_cache.get(cache_key)
+    if hit and now - hit[0] < (_RECORDED_TTL_S if hit[1] else _RECORDED_MISS_TTL_S):
+        return hit[1]
+    manifest = _stored_manifest(storage, chapter_object_key(book_code, chapter, voice_id))
+    _recorded_cache[cache_key] = (now, manifest)
+    return manifest
 
 
 def ensure_chapter_audio(

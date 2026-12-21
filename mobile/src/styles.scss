@@ -11,6 +11,8 @@
 
 @use './theme/fonts';
 @use './theme/variables';
+@use './theme/paper';
+@use './theme/book-motion';
 
 html,
 body {

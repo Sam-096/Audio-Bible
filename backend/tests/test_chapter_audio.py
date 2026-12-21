@@ -1,5 +1,6 @@
 """Whole-chapter audio: MP3 joining, the stored manifest, and chunked serving."""
 
+import pytest
 from sqlalchemy import select
 
 from app.api.routes import audio as audio_routes
@@ -180,3 +181,75 @@ def test_manifest_tag_round_trips_and_ignores_foreign_tags() -> None:
     assert read_manifest_tag(id3v2() + frame(1))[0] is None
     assert read_manifest_tag(frame(1))[0] is None
     assert audio_frames(tag + frame(1) + frame(2)).__len__() == 2  # decoders skip the tag
+
+
+# --- Human-read recordings -------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _fresh_recorded_cache():
+    chapter_audio._recorded_cache.clear()
+    yield
+    chapter_audio._recorded_cache.clear()
+
+
+def _upload_recording(storage, verses: int, *, book: str = "PSA", chapter: int = 23) -> dict:
+    manifest = {
+        "version": "rec0123456789abc",
+        "duration_ms": verses * 1000,
+        "verses": [{"verse": n, "start_ms": (n - 1) * 1000, "duration_ms": 1000} for n in range(1, verses + 1)],
+    }
+    key = f"telugu-bible/{book}/{chapter}/chapter_pushpa.mp3"
+    storage.objects[key] = id3_manifest_tag(manifest) + b"".join(frame(1) for _ in range(40))
+    return manifest
+
+
+def test_recording_is_offered_before_any_synthesis(client, storage, settings, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "audio_proxy", True)
+    manifest = _upload_recording(storage, 6)
+    body = client.get("/api/v1/audio/PSA/23").json()
+    assert body["complete"] is False  # synthesized verses are still pending
+    ch = body["chapter_file"]
+    assert ch["url"] == "http://testserver/api/v1/audio/files/PSA/23/chapter_pushpa.mp3?v=rec0123456789abc"
+    assert ch["cache_key"] == "telugu-bible/PSA/23/chapter_pushpa.mp3#rec0123456789abc"
+    assert ch["verses"] == manifest["verses"]
+    assert ch["size"] == len(storage.objects["telugu-bible/PSA/23/chapter_pushpa.mp3"])
+    served = client.get(ch["url"].removeprefix("http://testserver"))
+    assert served.status_code == 200 and served.content.startswith(b"ID3")
+
+
+def test_recording_wins_over_synthesized_chapter(client, session_factory, storage) -> None:
+    _ready_chapter(client, session_factory, storage)
+    _upload_recording(storage, 6)
+    chapter_audio._recorded_cache.clear()  # a miss is remembered for ten minutes
+    ch = client.get("/api/v1/audio/PSA/23").json()["chapter_file"]
+    assert ch["cache_key"].startswith("telugu-bible/PSA/23/chapter_pushpa.mp3#")
+
+
+def test_recording_with_other_verse_count_is_ignored(client, session_factory, storage) -> None:
+    _upload_recording(storage, 5)  # PSA 23 has 6 verses
+    assert client.get("/api/v1/audio/PSA/23").json()["chapter_file"] is None
+    _ready_chapter(client, session_factory, storage)
+    ch = client.get("/api/v1/audio/PSA/23").json()["chapter_file"]
+    assert ch["cache_key"].startswith("telugu-bible/PSA/23/chapter_te-espeak.mp3#")
+
+
+def test_recordings_can_be_switched_off(client, storage, settings, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "recorded_voice", None)
+    _upload_recording(storage, 6)
+    assert client.get("/api/v1/audio/PSA/23").json()["chapter_file"] is None
+
+
+def test_single_verse_endpoint_does_not_offer_the_recording(client, storage) -> None:
+    _upload_recording(storage, 6)
+    assert client.get("/api/v1/audio/PSA/23/1").json()["chapter_file"] is None
+
+
+def test_recording_lookup_is_remembered(client, storage) -> None:
+    calls = []
+    real = storage.get_range
+    storage.get_range = lambda *a: calls.append(a) or real(*a)
+    _upload_recording(storage, 6)
+    for _ in range(3):
+        assert client.get("/api/v1/audio/PSA/23").json()["chapter_file"] is not None
+    assert len([c for c in calls if "chapter_pushpa" in c[0]]) == 1

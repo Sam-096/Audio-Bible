@@ -1,0 +1,205 @@
+// Book motion: the curling page and the leather cover (app/features/bible-reader/motion). These
+// elements are created at runtime outside any component template, so they are styled here. Their
+// shapes and positions are set per frame from page-geometry.ts; this file holds only materials.
+
+/* ---- The desk under the closed Bible, until the 3D book is drawn over it ----------------------- */
+.sl-intro-desk {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: radial-gradient(120% 85% at 55% 45%, #ebe3d4 0%, #cdc1ab 62%, #a8997f 100%);
+}
+
+:root.ion-palette-dark .sl-intro-desk {
+  background: radial-gradient(120% 85% at 55% 45%, #221c17 0%, #110e0b 60%, #060504 100%);
+}
+
+/* ---- The 3D book (WebGL canvas, three-book.ts) -------------------------------------------------- */
+.sl-book-3d {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+/* ---- The page being turned --------------------------------------------------------------------- */
+.sl-leaf-stage {
+  position: absolute;
+  z-index: 20;
+  overflow: hidden; /* the page never paints over the header or the player */
+  pointer-events: none;
+}
+.sl-leaf,
+.sl-leaf-under {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.sl-leaf-under {
+  visibility: hidden;
+}
+.sl-leaf-page {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+/* The curled-over part: mirrored across the crease by a matrix on the wrapper (origin top-left).
+   Its soft shadow falls on the page it lies over. */
+.sl-flap-wrap {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  visibility: hidden;
+  filter: drop-shadow(0 0 6px rgba(var(--sl-leaf-shade), 0.22));
+}
+.sl-flap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* Shading across the crease. Each layer is centred on the crease and rotated so +x points from
+   the flat page toward the turned part; 50% is the crease itself, --crease the curl's width. */
+.sl-crease-light {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+  --crease: 24px;
+}
+/* The flat page bends up into the curl: it darkens just before the crease. */
+.sl-crease-light.front {
+  background: linear-gradient(
+    to right,
+    rgba(var(--sl-leaf-shade), 0) calc(50% - var(--crease) * 1.6),
+    rgba(var(--sl-leaf-shade), 0.1) calc(50% - var(--crease) * 0.4),
+    rgba(var(--sl-leaf-shade), 0.24) 50%,
+    transparent 50%
+  );
+}
+/* The back of the curl: a bright ridge where the paper rolls toward the light, then a falloff to
+   the free edge, which faces away from it. */
+.sl-crease-light.flap {
+  background: linear-gradient(
+    to right,
+    transparent 50%,
+    rgba(var(--sl-leaf-shade), 0.16) 50%,
+    rgba(255, 255, 255, 0.32) calc(50% + var(--crease) * 0.45),
+    rgba(255, 255, 255, 0) calc(50% + var(--crease) * 1.5),
+    rgba(var(--sl-leaf-shade), 0.1) calc(50% + var(--crease) * 5)
+  );
+}
+/* The page underneath, in the curl's shadow next to the crease. */
+.sl-crease-light.under {
+  background: linear-gradient(
+    to right,
+    transparent 50%,
+    rgba(var(--sl-leaf-shade), 0.3) 50%,
+    rgba(var(--sl-leaf-shade), 0) calc(50% + var(--crease) * 1.8)
+  );
+}
+
+/* While a page is lifted, the live page under it waits as blank paper until the next chapter is in. */
+.sl-under-turn .page,
+.sl-under-turn .chapter-nav {
+  visibility: hidden;
+}
+
+/* ---- The leather cover ------------------------------------------------------------------------- */
+.sl-cover-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  background: var(--sl-paper); /* the first page, until the content beneath has painted */
+}
+/* The page beyond the cover's free edge lies in its shadow. */
+.sl-cover-cast {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  opacity: 0;
+  background: linear-gradient(
+    to right,
+    rgba(var(--sl-leaf-shade), 0.34),
+    rgba(var(--sl-leaf-shade), 0)
+  );
+  pointer-events: none;
+}
+/* Strips chained in 3D: each hangs off the right edge of the one before and turns about it. */
+.sl-cover-strip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform-origin: 0 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.sl-cover-pane {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.sl-cover-art {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  padding: calc(28px + var(--ion-safe-area-top, 0px)) 26px
+    calc(28px + var(--ion-safe-area-bottom, 0px)) 34px;
+  background-color: var(--sl-cover);
+  /* Pebble-grain leather, darkened toward the spine where the cover rounds over the binding. */
+  background-image:
+    linear-gradient(to right, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.12) 5%, rgba(0, 0, 0, 0) 12%),
+    url('/textures/leather-grain.webp');
+  background-size:
+    100% 100%,
+    200px 200px;
+  background-blend-mode: normal, multiply;
+  color: var(--sl-cover-ink);
+}
+/* Each strip darkens with its own angle to the light (set per frame). */
+.sl-cover-shade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+}
+/* Blind-stamped double rule, pressed into the leather. */
+.sl-cover-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  outline: 1px solid rgba(0, 0, 0, 0.35);
+  outline-offset: 5px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  text-align: center;
+}
+/* Gold-foil stamping: struck into the leather, so lit from above and shadowed below. */
+.sl-cover-title {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--sl-cover-ink);
+  text-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.6),
+    0 -1px 0 rgba(255, 240, 200, 0.22);
+}
+.sl-cover-sub {
+  font-size: var(--sl-text-sm);
+  letter-spacing: 0.04em;
+  color: var(--sl-cover-ink);
+  opacity: 0.85;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+}

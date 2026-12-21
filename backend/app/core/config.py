@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     s3_public_endpoint_url: str | None = None
     s3_access_key: str = "minioadmin"
     s3_secret_key: str = "minioadmin"
-    s3_bucket: str = "speak-lord-audio"
+    s3_bucket: str = "bible-audio-source"
     # Unset: taken from a Supabase pooler host (aws-0-<region>.pooler.supabase.com), else us-east-1.
     s3_region: str | None = None
     presigned_url_ttl_seconds: int = Field(default=900, ge=60, le=7 * 24 * 3600)
@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     # Absolute origin for proxied audio URLs (e.g. https://audio-bible-backend.vercel.app).
     # Unset: derived from the request (X-Forwarded-Proto / Host).
     public_base_url: str | None = None
+    # Human-read chapter recordings, stored as telugu-bible/{BOOK}/{ch}/chapter_{recorded_voice}.mp3.
+    # Where one exists it is offered as the chapter's recording ahead of synthesized audio.
+    # Blank disables the lookup.
+    recorded_voice: str | None = "pushpa"
 
     # --- TTS ---------------------------------------------------------------
     # Blank = automatic: "sarvam-te" when SARVAM_API_KEY is set, else "te-espeak".

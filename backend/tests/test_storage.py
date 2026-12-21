@@ -23,10 +23,10 @@ def test_presigned_url_uses_public_endpoint() -> None:
         Settings(
             s3_endpoint_url="http://minio:9000",
             s3_public_endpoint_url="http://192.168.1.20:9000",
-            s3_bucket="speak-lord-audio",
+            s3_bucket="bible-audio-source",
         )
     )
     url = svc.presigned_get_url("telugu-bible/PSA/23/1_te-espeak.mp3", expires_in=120)
-    assert url.startswith("http://192.168.1.20:9000/speak-lord-audio/telugu-bible/PSA/23/1_te-espeak.mp3?")
+    assert url.startswith("http://192.168.1.20:9000/bible-audio-source/telugu-bible/PSA/23/1_te-espeak.mp3?")
     assert "X-Amz-Expires=120" in url
     assert "X-Amz-Signature=" in url

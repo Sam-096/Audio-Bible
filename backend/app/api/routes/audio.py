@@ -7,7 +7,7 @@ from app.api.deps import AppSettings, AudioSvc, Storage
 from app.core.errors import NotFoundError
 from app.models import AudioStatus
 from app.schemas.audio import ChapterAudioOut, ChapterFileOut, VerseAudioOut, VerseTimingOut, VoiceOut
-from app.services.chapter_audio import chapter_object_key, ensure_chapter_audio
+from app.services.chapter_audio import chapter_object_key, ensure_chapter_audio, recorded_chapter
 from app.services.storage import KEY_PREFIX, build_object_key
 from app.services.voices import available_voices
 
@@ -55,10 +55,65 @@ def _proxied_url(request: Request, settings, object_key: str, version: str) -> s
     return f"{_public_origin(request, settings)}{path}?v={version[:16]}"
 
 
+def _file_out(svc: AudioSvc, request: Request, key: str, manifest) -> ChapterFileOut:
+    url = (
+        _proxied_url(request, svc.settings, key, manifest.version)
+        if svc.settings.audio_proxy
+        else svc.storage.presigned_get_url(key)
+    )
+    return ChapterFileOut(
+        url=url,
+        cache_key=f"{key}#{manifest.version}",
+        size=manifest.size,
+        duration_ms=manifest.duration_ms,
+        verses=[VerseTimingOut(**v) for v in manifest.verses],
+    )
+
+
+def _recorded_file(
+    svc: AudioSvc, request: Request, book_code: str, chapter: int, expected_verses: int
+) -> ChapterFileOut | None:
+    """The human-read recording of this chapter, when one has been uploaded."""
+    voice = svc.settings.recorded_voice
+    if not voice:
+        return None
+    try:
+        manifest = recorded_chapter(svc.storage, book_code.upper(), chapter, voice)
+    except Exception:
+        logger.exception("Recorded chapter lookup failed for %s %d", book_code, chapter)
+        return None
+    if manifest is None:
+        return None
+    if len(manifest.verses) != expected_verses:
+        # Timings were made against another text; highlighting would drift. Keep synthesized audio.
+        logger.warning(
+            "Recorded %s %d has %d verse timings, chapter has %d; ignored",
+            book_code,
+            chapter,
+            len(manifest.verses),
+            expected_verses,
+        )
+        return None
+    return _file_out(svc, request, chapter_object_key(book_code.upper(), chapter, voice), manifest)
+
+
 def _chapter_file(
-    svc: AudioSvc, request: Request, book_code: str, chapter: int, voice_id: str, results
+    svc: AudioSvc,
+    request: Request,
+    book_code: str,
+    chapter: int,
+    voice_id: str,
+    results,
+    *,
+    complete: bool,
+    expected_verses: int,
 ) -> ChapterFileOut | None:
     """The whole chapter as one recording. Any failure only drops it: verse files still play."""
+    recorded = _recorded_file(svc, request, book_code, chapter, expected_verses)
+    if recorded:
+        return recorded
+    if not complete:
+        return None
     try:
         manifest = ensure_chapter_audio(
             svc.storage,
@@ -72,19 +127,7 @@ def _chapter_file(
         return None
     if manifest is None:
         return None
-    key = chapter_object_key(book_code.upper(), chapter, voice_id)
-    url = (
-        _proxied_url(request, svc.settings, key, manifest.version)
-        if svc.settings.audio_proxy
-        else svc.storage.presigned_get_url(key)
-    )
-    return ChapterFileOut(
-        url=url,
-        cache_key=f"{key}#{manifest.version}",
-        size=manifest.size,
-        duration_ms=manifest.duration_ms,
-        verses=[VerseTimingOut(**v) for v in manifest.verses],
-    )
+    return _file_out(svc, request, chapter_object_key(book_code.upper(), chapter, voice_id), manifest)
 
 
 def _to_out(
@@ -129,8 +172,17 @@ def _to_out(
             for r in results
         ],
         chapter_file=(
-            _chapter_file(svc, request, book_code, chapter, voice_id, results)
-            if complete and expected_verses is not None
+            _chapter_file(
+                svc,
+                request,
+                book_code,
+                chapter,
+                voice_id,
+                results,
+                complete=complete,
+                expected_verses=expected_verses,
+            )
+            if expected_verses is not None
             else None
         ),
     )

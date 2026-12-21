@@ -52,7 +52,29 @@ import { AudioCacheService } from '../../audio-player/services/audio-cache.servi
 
       <section>
         <h3><span lang="te">రూపం</span> <span class="en" lang="en">Appearance</span></h3>
-        <ion-segment [value]="settings.theme()" (ionChange)="setTheme($event.detail.value)">
+        <p class="label" id="page-style-label">
+          <span lang="te">పేజీ</span> · <span lang="en">Page</span>
+        </p>
+        <ion-segment
+          aria-labelledby="page-style-label"
+          [value]="settings.readingTheme()"
+          (ionChange)="setReadingTheme($event.detail.value)"
+        >
+          <ion-segment-button value="ivory">
+            <ion-label><span lang="te">ఐవరీ</span> · Ivory</ion-label>
+          </ion-segment-button>
+          <ion-segment-button value="standard">
+            <ion-label><span lang="te">సాధారణం</span> · Standard</ion-label>
+          </ion-segment-button>
+        </ion-segment>
+        <p class="label spaced" id="light-label">
+          <span lang="te">వెలుతురు</span> · <span lang="en">Light</span>
+        </p>
+        <ion-segment
+          aria-labelledby="light-label"
+          [value]="settings.theme()"
+          (ionChange)="setTheme($event.detail.value)"
+        >
           <ion-segment-button value="light">
             <ion-label><span lang="te">పగలు</span> · Day</ion-label>
           </ion-segment-button>
@@ -220,6 +242,9 @@ import { AudioCacheService } from '../../audio-player/services/audio-cache.servi
       font-weight: 700;
       line-height: 1.5;
     }
+    .label.spaced {
+      margin-top: 16px;
+    }
     .label {
       margin: 0 0 8px;
       font-size: var(--sl-text-sm);
@@ -372,6 +397,10 @@ export class SettingsSheetComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     if (this.confirmTimer) clearTimeout(this.confirmTimer);
+  }
+
+  setReadingTheme(theme: unknown): void {
+    if (theme === 'ivory' || theme === 'standard') this.settings.readingTheme.set(theme);
   }
 
   setTheme(mode: unknown): void {

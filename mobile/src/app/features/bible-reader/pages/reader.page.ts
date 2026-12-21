@@ -1,7 +1,9 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -19,6 +21,7 @@ import {
   IonRefresher,
   IonRefresherContent,
   IonToolbar,
+  GestureController,
   ModalController,
 } from '@ionic/angular/standalone';
 
@@ -34,6 +37,27 @@ import {
 import { BookChapterPickerComponent } from '../components/book-chapter-picker.component';
 import { SettingsSheetComponent } from '../components/settings-sheet.component';
 import { BibleRepository } from '../data/bible.repository';
+import { Cover, Leaf, TurnDirection, prefersReducedMotion } from '../motion/book-motion';
+import { Vec } from '../motion/page-geometry';
+import { PageSnapshot, addGrain, capturePage, snapshotKey } from '../motion/page-snapshot';
+
+type Book3D = typeof import('../motion/three-book');
+
+/** What the reader needs from a turning page; the 2D Leaf and the 3D page both provide it. */
+interface TurningPage {
+  drag(finger: Vec): void;
+  lift(): Promise<void>;
+  turn(velocity?: number): Promise<void>;
+  settle(): Promise<void>;
+  dissolve(): Promise<void>;
+  destroy(): void;
+}
+
+/** Closed cover in either medium; the 3D book lands on ``page``, a picture of the reader. */
+interface ClosedCover {
+  open(page?: HTMLCanvasElement): Promise<void>;
+  destroy(): void;
+}
 
 type LoadState =
   | { kind: 'loading' }
@@ -41,6 +65,15 @@ type LoadState =
   | { kind: 'error'; message: string; notFound: boolean };
 
 const HINT_KEY = 'sl.hint.verse-tap.v1';
+/** How long a turn waits for the next chapter before turning onto whatever is ready. */
+const TURN_WAIT_MS = 1500;
+/** The cover stays closed at least this long, so a fast load still reads as an opening. */
+const COVER_MIN_MS = 420;
+const COVER_MAX_MS = 4000;
+/** The cover opens once per app launch. */
+let coverShown = false;
+const COVER_TITLE = 'పరిశుద్ధ గ్రంథము';
+const COVER_SUBTITLE = 'Speak Lord';
 
 @Component({
   selector: 'app-reader',
@@ -83,7 +116,7 @@ const HINT_KEY = 'sl.hint.verse-tap.v1';
       </ion-toolbar>
     </ion-header>
 
-    <ion-content #content>
+    <ion-content #content [class.sl-under-turn]="underTurn()">
       <ion-refresher slot="fixed" (ionRefresh)="refresh($event)">
         <ion-refresher-content />
       </ion-refresher>
@@ -197,7 +230,7 @@ const HINT_KEY = 'sl.hint.verse-tap.v1';
               type="button"
               class="nav-btn"
               [disabled]="!ch.previous"
-              (click)="goTo(ch.previous)"
+              (click)="goTo(ch.previous, 'prev')"
             >
               <span class="dir"><sl-icon name="chevron-left" /> <span lang="te">మునుపటి</span></span>
               <strong lang="te">{{ ch.book_name_te }} {{ ch.previous ?? '' }}</strong>
@@ -206,7 +239,7 @@ const HINT_KEY = 'sl.hint.verse-tap.v1';
               type="button"
               class="nav-btn next"
               [disabled]="!ch.next"
-              (click)="goTo(ch.next)"
+              (click)="goTo(ch.next, 'next')"
             >
               <span class="dir"><span lang="te">తరువాతి</span> <sl-icon name="chevron-right" /></span>
               <strong lang="te">{{ ch.book_name_te }} {{ ch.next ?? '' }}</strong>
@@ -468,12 +501,18 @@ const HINT_KEY = 'sl.hint.verse-tap.v1';
       transform-origin: top;
       opacity: 0;
       pointer-events: none;
+      /* Moving between verses is movement on screen: it accelerates and settles (ease-in-out). */
       transition:
-        transform var(--sl-dur-3) var(--sl-ease-out),
+        transform 340ms cubic-bezier(0.65, 0, 0.35, 1),
         opacity var(--sl-dur-2) ease;
     }
     .now-band.on {
       opacity: 1;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .now-band {
+        transition: opacity var(--sl-dur-2) ease;
+      }
     }
     .verse {
       position: relative;
@@ -575,12 +614,14 @@ export class ReaderPage {
   private readonly modal = inject(ModalController);
   private readonly router = inject(Router);
   private readonly host = inject(ElementRef<HTMLElement>);
+  private readonly gestures = inject(GestureController);
 
   /** Route params, bound by withComponentInputBinding(). */
   readonly book = input.required<string>();
   readonly chapterParam = input.required<string>({ alias: 'chapter' });
 
   private readonly content = viewChild<IonContent>('content');
+  private readonly contentEl = viewChild('content', { read: ElementRef<HTMLElement> });
   private readonly article = viewChild<ElementRef<HTMLElement>>('article');
   private readonly head = viewChild<ElementRef<HTMLElement>>('head');
 
@@ -594,6 +635,19 @@ export class ReaderPage {
   protected readonly skeletonLines = [100, 94, 98, 62, 100, 90, 97, 74];
 
   protected readonly state = signal<LoadState>({ kind: 'loading' });
+
+  /** A leaf is up: the live page underneath is hidden until the next chapter is rendered. */
+  protected readonly underTurn = signal(false);
+  private leaf: TurningPage | null = null;
+  private turnSeq = 0;
+  private cover: ClosedCover | null = null;
+  /** three.js scene code, once loaded (null: not yet, or no WebGL on this device). */
+  private book3d: Book3D | null = null;
+  private snapshot: PageSnapshot | null = null;
+  private snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  private capturing = false;
+  private scrollEl: HTMLElement | null = null;
+  private coverShownAt = 0;
 
   protected readonly ref = computed<ChapterRef>(() => ({
     book: this.book().toUpperCase(),
@@ -694,18 +748,78 @@ export class ReaderPage {
       untracked(() => this.scrollToVerse(verse));
     });
 
-    // Follow playback into the next chapter (auto-continue).
+    // Follow playback into the next chapter (auto-continue): the page turns on its own.
     effect(() => {
       const next = this.player.followRequest();
       if (!next) return;
       untracked(() => {
         this.player.followRequest.set(null);
-        if (!sameChapter(next, this.ref())) this.openRef(next);
+        if (!sameChapter(next, this.ref())) void this.turnTo(next, 'next');
       });
+    });
+
+    // Keep the neighbouring chapters in memory, so a turn lands on a ready page.
+    effect(() => {
+      const ch = this.loaded();
+      if (!ch) return;
+      untracked(() => {
+        if (ch.next) this.bible.prefetchChapter(ch.book_code, ch.next);
+        if (ch.previous) this.bible.prefetchChapter(ch.book_code, ch.previous);
+      });
+    });
+
+    // Swipe to turn: the leaf follows the finger and turns on release past a third of the page.
+    effect((onCleanup) => {
+      const el = this.contentEl()?.nativeElement as HTMLElement | undefined;
+      if (!el) return;
+      const gesture = this.createTurnGesture(el);
+      onCleanup(() => gesture.destroy());
+    });
+
+    // Keep a current picture of the page for the 3D turn: retake it when the reader is still.
+    effect(() => {
+      this.loaded();
+      this.settings.fontScale();
+      this.settings.readingTheme();
+      this.settings.theme();
+      this.activeVerse();
+      this.band();
+      this.showHint();
+      untracked(() => this.scheduleSnapshot());
+    });
+    effect((onCleanup) => {
+      const content = this.content();
+      if (!content) return;
+      let el: HTMLElement | null = null;
+      const onScroll = () => this.scheduleSnapshot();
+      void content.getScrollElement().then((scroller) => {
+        el = scroller;
+        this.scrollEl = scroller;
+        scroller.addEventListener('scroll', onScroll, { passive: true });
+      });
+      onCleanup(() => el?.removeEventListener('scroll', onScroll));
+    });
+    afterNextRender(() => {
+      // Fetch three.js in the background once the first chapter is up.
+      setTimeout(() => void this.loadBook3D(), 0);
+    });
+
+    // The cover: shown over the first chapter of a launch while it loads, then opened.
+    afterNextRender(() => this.showCover());
+    effect(() => {
+      if (this.state().kind === 'loading') return;
+      untracked(() => this.openCover());
+    });
+
+    inject(DestroyRef).onDestroy(() => {
+      this.leaf?.destroy();
+      this.cover?.destroy();
+      this.removeDesk();
+      clearTimeout(this.snapshotTimer);
     });
   }
 
-  async load(ref: ChapterRef = this.ref()): Promise<void> {
+  async load(ref: ChapterRef = this.ref(), force = false): Promise<void> {
     const current = this.state();
     if (
       current.kind !== 'ready' ||
@@ -714,7 +828,7 @@ export class ReaderPage {
       this.state.set({ kind: 'loading' });
     }
     try {
-      const { data, stale } = await this.bible.loadChapter(ref.book, ref.chapter);
+      const { data, stale } = await this.bible.loadChapter(ref.book, ref.chapter, force);
       if (!sameChapter(ref, this.ref())) return; // user navigated meanwhile
       this.state.set({ kind: 'ready', chapter: data, stale });
       this.settings.lastRead.set(ref);
@@ -733,7 +847,10 @@ export class ReaderPage {
   }
 
   async refresh(event: CustomEvent): Promise<void> {
-    await Promise.all([this.load(), this.bible.loadBooks(true).catch(() => undefined)]);
+    await Promise.all([
+      this.load(this.ref(), true),
+      this.bible.loadBooks(true).catch(() => undefined),
+    ]);
     (event.target as HTMLIonRefresherElement).complete();
   }
 
@@ -752,8 +869,332 @@ export class ReaderPage {
     }
   }
 
-  goTo(chapter: number | null): void {
-    if (chapter) this.openRef({ book: this.ref().book, chapter });
+  goTo(chapter: number | null, direction: TurnDirection): void {
+    if (chapter) void this.turnTo({ book: this.ref().book, chapter }, direction);
+  }
+
+  /**
+   * Turn the page to ``ref``. The leaf lifts at once (the tap is acknowledged), the chapter loads
+   * and renders under it, then the leaf turns away to reveal it. A second turn during the first
+   * replaces it; navigation happens even if the animation cannot run.
+   */
+  private async turnTo(
+    ref: ChapterRef,
+    direction: TurnDirection,
+    held?: TurningPage | null,
+    velocity = 0,
+  ): Promise<void> {
+    const seq = ++this.turnSeq;
+    if (this.leaf && this.leaf !== held) this.leaf.destroy();
+    const leaf = held ?? this.makeLeaf(direction);
+    this.leaf = leaf;
+    if (!leaf) {
+      this.underTurn.set(false);
+      this.openRef(ref);
+      return;
+    }
+    const reduce = prefersReducedMotion();
+    this.underTurn.set(true);
+    await Promise.all([
+      reduce ? undefined : leaf.lift(),
+      within(this.bible.loadChapter(ref.book, ref.chapter), TURN_WAIT_MS),
+    ]);
+    if (seq !== this.turnSeq) return;
+    this.openRef(ref);
+    await this.whenRendered(ref, TURN_WAIT_MS);
+    if (seq !== this.turnSeq) return;
+    this.underTurn.set(false);
+    await (reduce ? leaf.dissolve() : leaf.turn(velocity));
+    if (this.leaf === leaf) this.leaf = null;
+    this.scheduleSnapshot(); // the new page's picture, for the next turn
+  }
+
+  /** A leaf holding a copy of the page as it is on screen now, or null when there is none. */
+  private makeLeaf(direction: TurnDirection, grab?: Vec): TurningPage | null {
+    const content = this.contentEl()?.nativeElement as HTMLElement | undefined;
+    const article = this.article()?.nativeElement;
+    if (!content || !article || this.state().kind !== 'ready') return null;
+    const nav = (this.host.nativeElement as HTMLElement).querySelector<HTMLElement>('.chapter-nav');
+    // Real 3D when the page's picture is current; otherwise the 2D page, which needs none.
+    const snap = this.snapshot;
+    if (this.book3d && snap && snap.key === this.currentSnapshotKey()) {
+      try {
+        const host = (this.host.nativeElement as HTMLElement).getBoundingClientRect();
+        const r = content.getBoundingClientRect();
+        const box = {
+          top: r.top - host.top,
+          left: r.left - host.left,
+          width: r.width,
+          height: r.height,
+        };
+        return new this.book3d.Page3D(this.host.nativeElement, box, snap, direction, grab);
+      } catch (err) {
+        console.warn('[reader] 3D page unavailable, using 2D', err);
+      }
+    }
+    try {
+      return new Leaf(
+        this.host.nativeElement,
+        content,
+        nav ? [article, nav] : [article],
+        direction,
+        grab,
+      );
+    } catch (err) {
+      console.warn('[reader] page turn unavailable', err);
+      return null;
+    }
+  }
+
+  /** Resolves once ``ref`` is on screen (loaded or failed) and painted, or after ``maxMs``. */
+  private whenRendered(ref: ChapterRef, maxMs: number): Promise<void> {
+    const until = performance.now() + maxMs;
+    return new Promise((resolve) => {
+      const check = () => {
+        const shown = this.state().kind !== 'loading' && sameChapter(this.ref(), ref);
+        if (shown) requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        else if (performance.now() > until) resolve();
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
+  private createTurnGesture(el: HTMLElement) {
+    let leaf: TurningPage | null = null;
+    let direction: TurnDirection | null = null;
+    let target: ChapterRef | null = null;
+    const reset = () => {
+      leaf = null;
+      direction = null;
+      target = null;
+    };
+    const progress = (deltaX: number) =>
+      ((direction === 'next' ? -1 : 1) * deltaX) / Math.max(el.clientWidth, 1);
+    /** A screen point in the reading area's own coordinates (where the leaf lives). */
+    const local = (x: number, y: number): Vec => {
+      const r = el.getBoundingClientRect();
+      return { x: x - r.left, y: y - r.top };
+    };
+
+    const gesture = this.gestures.create({
+      el,
+      gestureName: 'sl-page-turn',
+      direction: 'x',
+      threshold: 14,
+      canStart: () => this.state().kind === 'ready' && !this.leaf,
+      onMove: (d) => {
+        if (!direction) {
+          const ch = this.loaded();
+          const want: TurnDirection = d.deltaX < 0 ? 'next' : 'prev';
+          const chapter = want === 'next' ? ch?.next : ch?.previous;
+          if (!ch || !chapter) return; // nothing that way: the page stays put
+          direction = want;
+          target = { book: ch.book_code, chapter };
+          this.bible.prefetchChapter(target.book, target.chapter);
+          if (!prefersReducedMotion()) {
+            // The corner nearest the finger is the one that lifts.
+            leaf = this.makeLeaf(want, local(d.startX, d.startY));
+            this.leaf = leaf;
+            if (leaf) this.underTurn.set(true);
+          }
+        }
+        leaf?.drag(local(d.currentX, d.currentY));
+      },
+      onEnd: (d) => {
+        if (direction && target) {
+          const p = progress(d.deltaX);
+          const v = (direction === 'next' ? -1 : 1) * d.velocityX;
+          if (p > 0.3 || (v > 0.3 && p > 0.05)) {
+            // The flick's speed (px/ms → px/s) carries into the turn.
+            void this.turnTo(target, direction, leaf, v * 1000);
+          } else if (leaf) {
+            this.underTurn.set(false);
+            const held = leaf;
+            void held.settle().then(() => {
+              if (this.leaf === held) this.leaf = null;
+            });
+          }
+        }
+        reset();
+      },
+    });
+    gesture.enable();
+    return gesture;
+  }
+
+  /** The desk the closed book lies on, shown at once while the 3D book is built. */
+  private desk: HTMLElement | null = null;
+
+  private showCover(): void {
+    if (coverShown || prefersReducedMotion()) return;
+    coverShown = true;
+    const host = this.host.nativeElement as HTMLElement;
+    this.desk = document.createElement('div');
+    this.desk.className = 'sl-intro-desk';
+    this.desk.setAttribute('aria-hidden', 'true');
+    host.appendChild(this.desk);
+    this.coverShownAt = performance.now();
+    setTimeout(() => this.openCover(), COVER_MAX_MS); // never hold the reader hostage
+    void this.loadBook3D().then(async (book) => {
+      let intro: ClosedCover | null = null;
+      if (book) {
+        try {
+          intro = await book.BookIntro.create(host, COVER_TITLE, COVER_SUBTITLE);
+        } catch (err) {
+          console.warn('[reader] 3D book unavailable, using 2D', err);
+        }
+      }
+      if (!intro && !this.coverOpened) {
+        try {
+          intro = new Cover(host, COVER_TITLE, COVER_SUBTITLE);
+        } catch {
+          intro = null;
+        }
+      }
+      this.removeDesk();
+      if (!intro) return;
+      if (this.coverOpened) return intro.destroy(); // the reader moved on without it
+      this.cover = intro;
+      if (this.coverReady) this.openCover();
+    });
+  }
+
+  private removeDesk(): void {
+    this.desk?.remove();
+    this.desk = null;
+  }
+
+  /** three.js and the 3D book, loaded once; null when the device has no WebGL. */
+  private book3dRequest: Promise<Book3D | null> | null = null;
+  private loadBook3D(): Promise<Book3D | null> {
+    this.book3dRequest ??= import('../motion/three-book').then(
+      (m) => {
+        this.book3d = m.webglAvailable() ? m : null;
+        if (this.book3d) this.scheduleSnapshot(0);
+        return this.book3d;
+      },
+      (err) => {
+        console.warn('[reader] 3D unavailable', err);
+        return null;
+      },
+    );
+    return this.book3dRequest;
+  }
+
+  /** Identity of what is on screen now; a snapshot is valid only while this is unchanged. */
+  private currentSnapshotKey(): string | null {
+    const ch = this.loaded();
+    const content = this.contentEl()?.nativeElement as HTMLElement | undefined;
+    if (!ch || !content) return null;
+    const r = content.getBoundingClientRect();
+    return snapshotKey(
+      `${ch.book_code}.${ch.number}`,
+      this.scrollEl?.scrollTop ?? 0,
+      r.width,
+      r.height,
+      [
+        this.settings.fontScale(),
+        this.settings.readingTheme(),
+        this.settings.theme(),
+        this.activeVerse(),
+        JSON.stringify(this.band()),
+        this.showHint(),
+        this.isStale(),
+        this.silent(),
+      ].join(','),
+    );
+  }
+
+  /** Take the page's picture once the reader has been still for a moment. */
+  private scheduleSnapshot(delay = 300): void {
+    clearTimeout(this.snapshotTimer);
+    if (!this.book3d || prefersReducedMotion()) return;
+    this.snapshotTimer = setTimeout(() => {
+      const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number })
+        .requestIdleCallback;
+      if (idle) idle(() => void this.takeSnapshot());
+      else void this.takeSnapshot();
+    }, delay);
+  }
+
+  private async takeSnapshot(): Promise<void> {
+    const content = this.contentEl()?.nativeElement as HTMLElement | undefined;
+    const article = this.article()?.nativeElement;
+    const key = this.currentSnapshotKey();
+    if (!content || !article || !key || this.leaf || this.capturing) return;
+    if (this.snapshot?.key === key) return;
+    const nav = (this.host.nativeElement as HTMLElement).querySelector<HTMLElement>('.chapter-nav');
+    this.capturing = true;
+    try {
+      const snap = await capturePage(
+        this.host.nativeElement,
+        content,
+        nav ? [article, nav] : [article],
+        key,
+      );
+      if (snap.key === this.currentSnapshotKey()) this.snapshot = snap;
+      else this.scheduleSnapshot(); // the page changed while drawing: try again when still
+    } catch (err) {
+      console.warn('[reader] page snapshot failed; turns use 2D', err);
+    } finally {
+      this.capturing = false;
+    }
+  }
+
+  /** The first chapter is in: the cover may open (now, or once the book is built). */
+  private coverReady = false;
+  /** The opening has started, or was given up (time limit) before the book was ready. */
+  private coverOpened = false;
+
+  private openCover(): void {
+    this.coverReady = true;
+    const cover = this.cover;
+    if (!cover) {
+      // Past the time limit with no book yet: stop waiting and show the page.
+      if (performance.now() - this.coverShownAt >= COVER_MAX_MS - 50) {
+        this.coverOpened = true;
+        this.removeDesk();
+      }
+      return;
+    }
+    this.cover = null;
+    this.coverOpened = true;
+    const wait = Math.max(0, COVER_MIN_MS - (performance.now() - this.coverShownAt));
+    setTimeout(async () => {
+      const page =
+        this.book3d && cover instanceof this.book3d.BookIntro ? await this.introPage() : null;
+      void cover.open(page ?? undefined);
+    }, wait);
+  }
+
+  /** A picture of the whole reader as it is now: the page the opening Bible lands on. */
+  private async introPage(): Promise<HTMLCanvasElement | null> {
+    const host = this.host.nativeElement as HTMLElement;
+    const content = this.contentEl()?.nativeElement as HTMLElement | undefined;
+    const article = this.article()?.nativeElement;
+    if (!content || !article) return null;
+    try {
+      const nav = host.querySelector<HTMLElement>('.chapter-nav');
+      const snap = await capturePage(host, content, nav ? [article, nav] : [article], 'intro');
+      const scale = snap.canvas.width / snap.width;
+      const hr = host.getBoundingClientRect();
+      const cr = content.getBoundingClientRect();
+      const out = document.createElement('canvas');
+      out.width = Math.round(hr.width * scale);
+      out.height = Math.round(hr.height * scale);
+      const ctx = out.getContext('2d')!;
+      ctx.fillStyle = getComputedStyle(document.documentElement)
+        .getPropertyValue('--sl-paper')
+        .trim();
+      ctx.fillRect(0, 0, out.width, out.height);
+      await addGrain(out, scale);
+      ctx.drawImage(snap.canvas, (cr.left - hr.left) * scale, (cr.top - hr.top) * scale);
+      return out;
+    } catch (err) {
+      console.warn('[reader] opening page picture failed', err);
+      return null;
+    }
   }
 
   openRef(ref: ChapterRef | null): void {
@@ -796,6 +1237,14 @@ export class ReaderPage {
       el?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
     });
   }
+}
+
+/** ``promise``, or nothing after ``ms``; never rejects. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([
+    promise.catch(() => undefined),
+    new Promise<undefined>((resolve) => setTimeout(resolve, ms)),
+  ]);
 }
 
 function readFlag(key: string): boolean {

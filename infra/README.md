@@ -332,7 +332,7 @@ S3_ENDPOINT_URL=https://<project-ref>.supabase.co/storage/v1/s3
 S3_PUBLIC_ENDPOINT_URL=https://<project-ref>.supabase.co/storage/v1/s3
 S3_ACCESS_KEY=<s3 access key id>
 S3_SECRET_KEY=<s3 secret>
-S3_BUCKET=audio
+S3_BUCKET=bible-audio-source
 S3_REGION=<project region, e.g. ap-south-1>
 ```
 
@@ -562,7 +562,7 @@ What's in the repo for this:
    $db = Read-Host "Pooled DATABASE_URL"
    $s3 = @("-e","S3_ENDPOINT_URL=https://<project-ref>.supabase.co/storage/v1/s3",
            "-e","S3_ACCESS_KEY=<key id>","-e","S3_SECRET_KEY=<secret>",
-           "-e","S3_BUCKET=audio","-e","S3_REGION=<region>")
+           "-e","S3_BUCKET=bible-audio-source","-e","S3_REGION=<region>")
    docker compose run --rm -e DATABASE_URL=$db @s3 migrate alembic upgrade head
    docker compose run --rm -e DATABASE_URL=$db @s3 migrate python scripts/seed_sample_telugu_bible.py
    docker compose run --rm -e DATABASE_URL=$db @s3 migrate python scripts/pregenerate_sarvam_tts.py --dry-run
@@ -593,7 +593,7 @@ vercel --prod
 | `S3_ENDPOINT_URL` | yes | `https://<project-ref>.supabase.co/storage/v1/s3` (R2: `https://<account>.r2.cloudflarestorage.com`) |
 | `S3_PUBLIC_ENDPOINT_URL` | yes | Host the phone downloads from; usually the same as `S3_ENDPOINT_URL` |
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | yes | Storage S3 credentials (mark **Sensitive**) |
-| `S3_BUCKET` | yes | e.g. `audio` |
+| `S3_BUCKET` | yes | e.g. `bible-audio-source` |
 | `S3_REGION` | yes | Supabase: your project region; R2: `auto` |
 | `REDIS_URL` | no, leave **unset** | Unset = no queue, stored audio only (recommended) |
 | `SARVAM_API_KEY` | for voice search | Enables `/api/v1/voice/navigate` and makes `sarvam-te` the default voice. Mark **Sensitive** |

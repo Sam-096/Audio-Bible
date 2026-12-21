@@ -116,7 +116,10 @@ interface Line {
   styles: `
     :host {
       display: block;
-      background: var(--ion-background-color);
+      background-color: var(--sl-paper);
+      background-image: var(--sl-grain);
+      background-size: 384px 384px;
+      background-blend-mode: var(--sl-grain-blend);
       padding-bottom: var(--ion-safe-area-bottom, 0px);
     }
     .player {
