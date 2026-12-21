@@ -17,8 +17,10 @@ import difflib
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 
+from app.services.passages import find_passage
 from app.services.telugu_normalizer import number_to_telugu, ordinal_to_telugu
 
 MAX_NUMBER = 176  # longest chapter (Psalm 119) has 176 verses; 150 Psalms
@@ -104,6 +106,11 @@ _NUMBER_PREFIXES: dict[int, list[str]] = {
 
 _CHAPTER_WORDS = {"అధ్యాయం", "అధ్యాయము", "అధ్యాయములో", "అధ్యాయంలో", "అధ్యాయాన్ని", "chapter", "ch", "chap"}
 _VERSE_WORDS = {"వచనం", "వచనము", "వచనాన్ని", "వచనాలు", "వచనములు", "verse", "verses", "v", "vs"}
+
+# Requests relative to the chapter on screen ("next chapter", "మళ్ళీ").
+_NEXT_WORDS = {"తర్వాతి", "తరువాతి", "తర్వాత", "తరువాత", "తదుపరి", "నెక్స్ట్", "next", "following"}
+_PREVIOUS_WORDS = {"మునుపటి", "ముందటి", "వెనుకటి", "గత", "previous", "prev", "preceding", "last"}
+_AGAIN_WORDS = {"మళ్ళీ", "మళ్లీ", "మరలా", "తిరిగి", "again", "restart", "repeat"}
 
 # --- numbers ----------------------------------------------------------------------------------
 _EN_UNITS = [
@@ -324,23 +331,79 @@ class ReferenceParser:
         self.books = {b.code: b for b in books}
         self.aliases = build_aliases(books)
 
-    def parse(self, text: str) -> ParsedReference:
+    def parse(
+        self,
+        text: str,
+        current: tuple[str, int] | None = None,
+        today: date | None = None,
+    ) -> ParsedReference:
+        """The passage ``text`` asks for. ``current`` is the chapter on screen, for "next chapter".
+
+        In order: an explicit reference ("యోహాను 3 16"); a well-known passage by name or famous
+        words ("ప్రేమ అధ్యాయం", "యెహోవా నా కాపరి"); a step from the current chapter ("తర్వాతి
+        అధ్యాయం"); a book alone (its first chapter); a chapter or verse of the current book.
+        """
         tokens = normalize(text)
         if not tokens:
             raise ReferenceNotFound("Empty request")
         match = _find_book(tokens, self.aliases)
-        if match is None:
-            raise ReferenceNotFound(f"No Bible book recognised in: {text!r}")
-        alias, start, end, _ = match
-        book = self.books[alias.code]
+        if match is not None:
+            alias, start, end, _ = match
+            numbers = self._numbers(tokens[end:]) or self._numbers(tokens[:start])
+            if numbers:
+                return self._reference(alias.code, *numbers, " ".join(tokens[start:end]))
 
-        chapter, verse = self._numbers(tokens[end:]) or self._numbers(tokens[:start]) or (None, None)
+        passage = find_passage(tokens, today)
+        if passage is not None:
+            return self._reference(passage.code, passage.chapter, passage.verse, passage.matched)
+
+        if current is not None and current[0] in self.books:
+            step = self._relative(tokens, current)
+            if step is not None:
+                return step
+
+        if match is not None:
+            alias, start, end, _ = match
+            return self._reference(alias.code, None, None, " ".join(tokens[start:end]))
+
+        if current is not None and current[0] in self.books:
+            numbers = self._numbers(tokens)
+            if numbers:
+                chapter, verse = numbers
+                return self._reference(current[0], chapter or current[1], verse, "current book")
+        raise ReferenceNotFound(f"No Bible book recognised in: {text!r}")
+
+    def _reference(self, code: str, chapter: int | None, verse: int | None, matched: str) -> ParsedReference:
+        book = self.books[code]
         chapter = chapter or 1
         if book.chapter_count == 1 and verse is None and chapter > 1:
             chapter, verse = 1, chapter  # "Jude 5" means verse 5 of the only chapter
         if chapter > book.chapter_count:
             raise ReferenceNotFound(f"{book.name_en} has {book.chapter_count} chapters, not {chapter}")
-        return ParsedReference(alias.code, chapter, verse, " ".join(tokens[start:end]))
+        return ParsedReference(code, chapter, verse, matched)
+
+    def _relative(self, tokens: list[str], current: tuple[str, int]) -> ParsedReference | None:
+        """Next / previous / same chapter, crossing into the neighbouring book at either end."""
+        words = set(tokens)
+        code, chapter = current
+        if words & _AGAIN_WORDS and not words & (_NEXT_WORDS | _PREVIOUS_WORDS):
+            return ParsedReference(code, min(chapter, self.books[code].chapter_count), None, "same chapter")
+        step = 1 if words & _NEXT_WORDS else -1 if words & _PREVIOUS_WORDS else 0
+        if not step:
+            return None
+        order = list(self.books)
+        i = order.index(code)
+        chapter += step
+        if chapter < 1:
+            if i == 0:
+                raise ReferenceNotFound("Already at the first chapter of the Bible")
+            code = order[i - 1]
+            chapter = self.books[code].chapter_count
+        elif chapter > self.books[code].chapter_count:
+            if i == len(order) - 1:
+                raise ReferenceNotFound("Already at the last chapter of the Bible")
+            code, chapter = order[i + 1], 1
+        return ParsedReference(code, chapter, None, "next chapter" if step > 0 else "previous chapter")
 
     @staticmethod
     def _numbers(tokens: list[str]) -> tuple[int | None, int | None] | None:

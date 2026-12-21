@@ -157,6 +157,9 @@ export class VoiceCommandService {
     // Re-wrap so the multipart part carries a bare MIME type (no ;codecs=...).
     form.append('file', new Blob([blob], { type: baseMimeType(blob.type) }), `request.${ext}`);
     if (environment.defaultVoice) form.append('voice', environment.defaultVoice);
+    // The chapter on screen, so "తర్వాతి అధ్యాయం" (next chapter) or "పదవ వచనం" resolve from here.
+    const here = /^\/read\/([1-3]?[A-Za-z]{2,3})\/(\d+)/.exec(this.router.url);
+    if (here) form.append('current', `${here[1].toUpperCase()}.${here[2]}`);
     return this.api.postForm<VoiceNavigateResult>('/api/v1/voice/navigate', form);
   }
 

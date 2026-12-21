@@ -62,6 +62,14 @@ def parser_for(db) -> ReferenceParser:
     return _parser(books)
 
 
+def _current(value: str | None) -> tuple[str, int] | None:
+    """ "MRK.1" -> ("MRK", 1); anything malformed is ignored (the request still works without it)."""
+    if not value:
+        return None
+    code, _, chapter = value.strip().upper().replace(":", ".").partition(".")
+    return (code, int(chapter)) if chapter.isdigit() and 0 < int(chapter) <= 200 else None
+
+
 @router.post("/navigate", response_model=VoiceNavigateOut)
 def navigate(
     request: Request,
@@ -71,6 +79,10 @@ def navigate(
     stt: Annotated[SpeechToText, Depends(get_speech_to_text)],
     file: Annotated[UploadFile, File(description="Short voice recording (WebM/Opus, MP4/AAC, WAV, MP3...)")],
     voice: Annotated[str | None, Form(description="Voice id for playback; defaults to the server default")] = None,
+    current: Annotated[
+        str | None,
+        Form(description='Chapter on screen, e.g. "MRK.1", for "next chapter" or "verse 5"', max_length=12),
+    ] = None,
 ) -> VoiceNavigateOut:
     """Say e.g. "యోహాను మూడవ అధ్యాయం పదహారవ వచనం" or "Psalm 23"; get the reference and its audio."""
     # Sync handler (runs in the threadpool): STT and DB calls below are blocking.
@@ -85,7 +97,7 @@ def navigate(
         raise ReferenceNotRecognized("Didn't catch that. Please say a book and chapter, e.g. “కీర్తనలు 23”.")
 
     try:
-        ref = parser_for(db).parse(result.transcript)
+        ref = parser_for(db).parse(result.transcript, current=_current(current))
     except ReferenceNotFound as exc:
         raise ReferenceNotRecognized(
             f"Heard “{result.transcript}”, but couldn't find a Bible reference ({exc})."

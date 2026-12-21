@@ -64,11 +64,16 @@ export async function capturePage(
     const copy = source.cloneNode(true) as HTMLElement;
     copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
     copy.removeAttribute('id');
-    // Verses off screen keep their space but are not drawn.
+    // Verses off screen keep their space but are emptied: copying their text is most of the cost.
     const live = source.querySelectorAll<HTMLElement>('.verse');
     copy.querySelectorAll<HTMLElement>('.verse').forEach((verse, i) => {
       const r = live[i]?.getBoundingClientRect();
-      if (r && (r.bottom < vp.top || r.top > vp.bottom)) verse.style.visibility = 'hidden';
+      if (r && (r.bottom < vp.top || r.top > vp.bottom)) {
+        verse.replaceChildren();
+        verse.style.height = `${r.height}px`;
+        verse.style.boxSizing = 'border-box';
+        verse.style.visibility = 'hidden';
+      }
     });
     page.appendChild(copy);
   }

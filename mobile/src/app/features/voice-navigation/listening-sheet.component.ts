@@ -24,7 +24,7 @@ type Phase =
   | { kind: 'failed'; outcome: VoiceOutcome };
 
 const BAR_COUNT = 31;
-const EXAMPLES = ['కీర్తనలు 23', 'యోహాను 3:16', 'John 3:16'];
+const EXAMPLES = ['యెహోవా నా కాపరి', 'ప్రేమ అధ్యాయం', 'తర్వాతి అధ్యాయం', 'యోహాను 3:16'];
 
 /**
  * Voice search sheet: opens listening, shows the live microphone level as a waveform on a rule and

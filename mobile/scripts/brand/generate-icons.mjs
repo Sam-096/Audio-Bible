@@ -1,4 +1,4 @@
-// Renders the Speak Lord mark into every icon the app ships: web favicon (SVG + ICO), PWA icons,
+// Renders the Speak Lord mark (a closed Bible) into every icon the app ships: web favicon (SVG + ICO), PWA icons,
 // apple-touch-icon, Android launcher + adaptive foreground + splash, iOS App Store icon.
 //
 //   node scripts/brand/generate-icons.mjs            (from mobile/)

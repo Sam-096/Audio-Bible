@@ -1,42 +1,60 @@
-// Speak Lord brand mark: a five-bar voice waveform whose centre bar carries a crossbar ("Speak" +
-// "Lord"). Swiss cut: square-ended bars, white on ink, no gradients. Drawn on a 512 grid; every
-// shape fits inside the 80% maskable safe circle.
+// Speak Lord brand mark: a closed Bible. Spine, front board with a cross cut through it, and the
+// page block beneath. Swiss cut: square ends, one colour on ink, no gradients. Drawn on a 512 grid;
+// every corner sits inside the 80% maskable safe circle (radius 204.8 about the centre).
 export const INK = '#111111';
 export const PAPER = '#ffffff';
 
-const BARS = [
-  { x: 78, y: 224, h: 64 }, // outer left
-  { x: 158, y: 200, h: 112 }, // inner left
-  { x: 238, y: 96, h: 320 }, // centre (the cross upright)
-  { x: 318, y: 200, h: 112 }, // inner right
-  { x: 398, y: 224, h: 64 }, // outer right
-];
-const ARM = { x: 196, y: 150, w: 120, h: 36 }; // the crossbar
+/** Outline of a cross as one polygon, for cutting through the board with fill-rule evenodd. */
+function cross({ v1, v2, top, bottom, h1, h2, a1, a2 }) {
+  const pts = [
+    [v1, top],
+    [v2, top],
+    [v2, a1],
+    [h2, a1],
+    [h2, a2],
+    [v2, a2],
+    [v2, bottom],
+    [v1, bottom],
+    [v1, a2],
+    [h1, a2],
+    [h1, a1],
+    [v1, a1],
+  ];
+  return 'M' + pts.map(([x, y]) => `${x} ${y}`).join('L') + 'Z';
+}
 
-/** Heavier three-stroke cut for 16-32px favicons, where five thin bars turn to mush. */
-export function glyphSmall(fill) {
+const rect = (x, y, w, h) => `M${x} ${y}h${w}v${h}h${-w}Z`;
+
+/** Book shapes in `fill`: spine, board (with the cross as a hole) and the page block. */
+function book(fill, { spine, board, pages, cut }) {
   return (
     `<g fill="${fill}">` +
-    '<rect x="224" y="72" width="64" height="368"/>' +
-    '<rect x="176" y="140" width="160" height="60"/>' +
-    '<rect x="72" y="200" width="64" height="112"/>' +
-    '<rect x="376" y="200" width="64" height="112"/>' +
+    (spine ? `<path d="${rect(...spine)}"/>` : '') +
+    `<path fill-rule="evenodd" d="${rect(...board)}${cross(cut)}"/>` +
+    `<path d="${rect(...pages)}"/>` +
     '</g>'
   );
 }
 
-/** Glyph shapes only (no tile), in `fill`, on a 512 grid. */
-export function glyph(fill) {
-  const bars = BARS.map((b) => `<rect x="${b.x}" y="${b.y}" width="36" height="${b.h}"/>`);
-  const arm = `<rect x="${ARM.x}" y="${ARM.y}" width="${ARM.w}" height="${ARM.h}"/>`;
-  return `<g fill="${fill}">${bars.join('')}${arm}</g>`;
+/** Heavier cut for 16-32px favicons: no separate spine, a thicker cross. */
+export function glyphSmall(fill) {
+  return book(fill, {
+    board: [128, 72, 256, 316],
+    pages: [148, 408, 236, 36],
+    cut: { v1: 228, v2: 284, top: 128, bottom: 336, h1: 172, h2: 340, a1: 180, a2: 236 },
+  });
 }
 
-/**
- * Full icon SVG.
- * - tile: 'rounded' (favicon, PWA any), 'bleed' (maskable, iOS, Android legacy), 'none'.
- * - scale: glyph size relative to the 512 tile (Android adaptive foregrounds need ~0.62).
- */
+/** Glyph shapes only (no tile), in `fill`, on a 512 grid. */
+export function glyph(fill) {
+  return book(fill, {
+    spine: [144, 92, 34, 288],
+    board: [190, 92, 178, 288],
+    pages: [160, 392, 208, 28],
+    cut: { v1: 261, v2: 297, top: 148, bottom: 328, h1: 225, h2: 333, a1: 190, a2: 226 },
+  });
+}
+
 export function iconSvg({ tile = 'rounded', bg = INK, fg = PAPER, scale = 1, small = false } = {}) {
   const t = (1 - scale) * 256;
   const rx = tile === 'rounded' ? (small ? 72 : 88) : 0;

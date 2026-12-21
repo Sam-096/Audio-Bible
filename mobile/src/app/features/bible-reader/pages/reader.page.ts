@@ -73,6 +73,15 @@ const COVER_MAX_MS = 4000;
 /** The cover opens once per app launch. */
 let coverShown = false;
 const COVER_TITLE = 'పరిశుద్ధ గ్రంథము';
+/** How long the reader must be still before the page's picture (for the 3D turn) is taken. */
+const SNAPSHOT_STILL_MS = 1200;
+
+/** Phones with few cores keep every turn in 2D rather than pay for the page's picture. */
+function capableDevice(): boolean {
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  return cores > 4 && memory >= 4;
+}
 const COVER_SUBTITLE = 'Speak Lord';
 
 @Component({
@@ -1071,7 +1080,7 @@ export class ReaderPage {
     this.book3dRequest ??= import('../motion/three-book').then(
       (m) => {
         this.book3d = m.webglAvailable() ? m : null;
-        if (this.book3d) this.scheduleSnapshot(0);
+        if (this.book3d) this.scheduleSnapshot();
         return this.book3d;
       },
       (err) => {
@@ -1107,9 +1116,15 @@ export class ReaderPage {
   }
 
   /** Take the page's picture once the reader has been still for a moment. */
-  private scheduleSnapshot(delay = 300): void {
+  /**
+   * The page's picture costs real main-thread time (a few hundred ms on a phone), so it is taken
+   * sparingly: only once the reader has been still for a while, not during playback (the
+   * highlighted verse changes all the time), only at the end of the chapter (where pages are
+   * turned), and only on phones with the cores to spare. Any other turn is the 2D one.
+   */
+  private scheduleSnapshot(delay = SNAPSHOT_STILL_MS): void {
     clearTimeout(this.snapshotTimer);
-    if (!this.book3d || prefersReducedMotion()) return;
+    if (!this.book3d || prefersReducedMotion() || !capableDevice()) return;
     this.snapshotTimer = setTimeout(() => {
       const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number })
         .requestIdleCallback;
@@ -1124,6 +1139,8 @@ export class ReaderPage {
     const key = this.currentSnapshotKey();
     if (!content || !article || !key || this.leaf || this.capturing) return;
     if (this.snapshot?.key === key) return;
+    if (this.player.status() === 'playing' || this.player.status() === 'loading') return;
+    if (!this.atTurningPoint(content)) return;
     const nav = (this.host.nativeElement as HTMLElement).querySelector<HTMLElement>('.chapter-nav');
     this.capturing = true;
     try {
@@ -1140,6 +1157,15 @@ export class ReaderPage {
     } finally {
       this.capturing = false;
     }
+  }
+
+  /** With the chapter's end (its navigation) on screen: where a reader turns to the next page. */
+  private atTurningPoint(content: HTMLElement): boolean {
+    const nav = (this.host.nativeElement as HTMLElement).querySelector<HTMLElement>('.chapter-nav');
+    if (!nav) return false;
+    const r = nav.getBoundingClientRect();
+    const v = content.getBoundingClientRect();
+    return r.top < v.bottom && r.bottom > v.top;
   }
 
   /** The first chapter is in: the cover may open (now, or once the book is built). */
